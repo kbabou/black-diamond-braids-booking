@@ -82,7 +82,7 @@ async function sendConfirmationEmail(booking: {
   try {
     await resend.emails.send({
       from: 'onboarding@resend.dev',
-      to: booking.customerEmail,
+      to: studio@example.com,
       subject: 'Booking Confirmation - Black Diamond Braids',
       html: `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
