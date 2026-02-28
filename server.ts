@@ -63,18 +63,9 @@ app.use(express.json());
 
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 
-// Email Transporter
-const transporter = nodemailer.createTransport({
-  host: process.env.EMAIL_HOST,
-  port: Number(process.env.EMAIL_PORT) || 587,
-  secure: process.env.EMAIL_SECURE === 'true',
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-  // Force IPv4 to avoid ENETUNREACH errors on IPv6-enabled networks like Render
-  family: 4,
-} as any);
+// Email - Resend
+import { Resend } from 'resend';
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 async function sendConfirmationEmail(booking: {
   customerName: string;
@@ -83,51 +74,38 @@ async function sendConfirmationEmail(booking: {
   date: string;
   isTBD: boolean;
 }) {
-  console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
-  if (!process.env.EMAIL_USER) {
-    console.log("[Email] Error: EMAIL_USER environment variable is missing. Skipping email.");
+  if (!booking.customerEmail) {
+    console.log('[Email] Error: No customer email. Skipping.');
     return;
   }
 
-  const mailOptions = {
-    from: `"Black Diamond Braids" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
-    to: booking.customerEmail,
-    subject: "Booking Confirmation - Black Diamond Braids",
-    html: `
-      <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-        <h2 style="color: #ff0090; text-align: center;">Booking Confirmed!</h2>
-        <p>Hi ${booking.customerName},</p>
-        <p>Thank you for choosing <strong>Black Diamond Braids & Weaves</strong>. Your appointment has been successfully scheduled.</p>
-        
-        <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; margin: 20px 0;">
+  try {
+    await resend.emails.send({
+      from: 'onboarding@resend.dev',
+      to: booking.customerEmail,
+      subject: 'Booking Confirmation - Black Diamond Braids',
+      html: `
+        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+          <h2 style="color: #ff0090; text-align: center;">Booking Confirmed!</h2>
+          <p>Hi ${booking.customerName},</p>
+          <p>Thank you for choosing <strong>Black Diamond Braids & Weaves</strong>. Your appointment has been successfully scheduled.</p>
           <p style="margin: 5px 0;"><strong>Service:</strong> ${booking.serviceName}</p>
           <p style="margin: 5px 0;"><strong>Date & Time:</strong> ${booking.date}</p>
           <p style="margin: 5px 0;"><strong>Location:</strong> 123 Example St, Marietta, GA 30067 (Private Home-Based Studio)</p>
+          ${booking.isTBD ? `<p style="color: #666; font-style: italic;">Note: Since you booked a custom style, we will contact you shortly to discuss details.</p>` : ''}
+          <p>The remaining balance will be due at the time of your appointment.</p>
+          <p>If you need to reschedule, contact us at <strong>(555) 010-0000</strong>.</p>
+          <hr style="border: 0; border-top: 1px solid #eee; margin: 30px 0;" />
+          <p style="font-size: 12px; color: #999; text-align: center;">
+            Black Diamond Braids & Weaves<br />
+            123 Example St, Marietta, GA 30067
+          </p>
         </div>
-
-        ${booking.isTBD ? `
-          <p style="color: #666; font-style: italic;">Note: Since you booked a custom style, we will contact you shortly to discuss the specific details and determine the final price.</p>
-        ` : `
-          <p>Your deposit has been received. The remaining balance will be due at the time of your appointment.</p>
-        `}
-
-        <p>If you need to reschedule or have any questions, please contact us at <strong>(555) 010-0000</strong>.</p>
-        
-        <hr style="border: 0; border-top: 1px solid #eee; margin: 30px 0;" />
-        <p style="font-size: 12px; color: #999; text-align: center;">
-          Black Diamond Braids & Weaves<br />
-          123 Example St, Marietta, GA 30067
-        </p>
-      </div>
-    `,
-  };
-
-  try {
-    console.log(`[Email] Attempting to send via ${process.env.EMAIL_HOST}:${process.env.EMAIL_PORT} (Secure: ${process.env.EMAIL_SECURE})...`);
-    await transporter.sendMail(mailOptions);
-    console.log(`[Email] Success! Confirmation email sent to ${booking.customerEmail}`);
+      `
+    });
+    console.log('[Email] Confirmation sent to', booking.customerEmail);
   } catch (error) {
-    console.error(`[Email] Failed to send to ${booking.customerEmail}:`, error);
+    console.error('[Email] Failed to send:', error);
   }
 }
 
@@ -137,33 +115,6 @@ app.get("/api/services", (req, res) => {
   res.json(services);
 });
 
-app.get("/api/test-email", async (req, res) => {
-  console.log("[Test Email] Endpoint hit!");
-  const testEmail = req.query.email as string || process.env.EMAIL_USER;
-  if (!testEmail) {
-    return res.status(400).json({ error: "No email provided and EMAIL_USER not set" });
-  }
-
-  console.log(`Attempting to send test email to ${testEmail}...`);
-  try {
-    await transporter.sendMail({
-      from: `"Black Diamond Braids Test" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
-      to: testEmail,
-      subject: "Test Email - Black Diamond Braids",
-      text: "This is a test email to verify your configuration is working!",
-      html: "<b>This is a test email to verify your configuration is working!</b>",
-    });
-    console.log("Test email sent successfully!");
-    res.json({ success: true, message: `Test email sent to ${testEmail}` });
-  } catch (error: any) {
-    console.error("Test email failed:", error);
-    res.status(500).json({ 
-      success: false, 
-      error: error.message,
-      details: "Check your Render logs for the full error stack."
-    });
-  }
-});
 
 app.post("/api/create-checkout-session", async (req, res) => {
   if (!stripe) {
