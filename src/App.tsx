@@ -50,10 +50,32 @@ export default function App() {
   const [bookingStep, setBookingStep] = useState(1);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+
+  // Check for success URL parameters
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sessionId = params.get('session_id');
+    const direct = params.get('direct');
+
+    if (direct === 'true') {
+      setShowSuccessModal(true);
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (sessionId) {
+      fetch(`/api/booking-confirm?session_id=${sessionId}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data.success) {
+            setShowSuccessModal(true);
+          }
+          window.history.replaceState({}, '', window.location.pathname);
+        });
+    }
+  }, []);
 
   // Body scroll lock
   useEffect(() => {
-    if (isBookingModalOpen || isAiModalOpen || isMenuOpen) {
+    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -61,7 +83,7 @@ export default function App() {
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen]);
+  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal]);
 
   useEffect(() => {
     fetch('/api/services')
@@ -789,26 +811,49 @@ export default function App() {
             <div>
               <h4 className="font-bold mb-6 text-[#ff0090]">Contact</h4>
               <ul className="space-y-4 text-sm text-white/60">
-                <li className="flex items-center gap-3 hover:text-white transition-colors">
-                  <Phone size={16} />
-                  (555) 010-0000
+                <li>
+                  <a href="tel:5550100000" className="flex items-center gap-3 hover:text-white transition-colors">
+                    <Phone size={16} />
+                    (555) 010-0000
+                  </a>
                 </li>
-                <li className="flex items-start gap-3 hover:text-white transition-colors">
-                  <MapPin size={16} className="mt-1 shrink-0" />
-                  <span>
-                    123 Example St, Marietta, GA 30067<br />
-                    <span className="text-[10px] text-[#ff0090] font-bold uppercase">Private Home-Based Studio</span>
-                  </span>
+                <li>
+                  <a 
+                    href="https://www.google.com/maps/search/?api=1&query=123+Example+St+Marietta+GA+30067" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex items-start gap-3 hover:text-white transition-colors"
+                  >
+                    <MapPin size={16} className="mt-1 shrink-0" />
+                    <span>
+                      123 Example St, Marietta, GA 30067<br />
+                      <span className="text-[10px] text-[#ff0090] font-bold uppercase">Private Home-Based Studio</span>
+                    </span>
+                  </a>
                 </li>
-                <li className="flex items-center gap-3 hover:text-white transition-colors">
-                  <Instagram size={16} />
-                  @blackdiamondbraidss
+                <li>
+                  <a 
+                    href="https://www.instagram.com/blackdiamondbraidss" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-3 hover:text-white transition-colors"
+                  >
+                    <Instagram size={16} />
+                    @blackdiamondbraidss
+                  </a>
                 </li>
-                <li className="flex items-center gap-3 hover:text-white transition-colors">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                    <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
-                  </svg>
-                  @blackdiamondbraids (TikTok)
+                <li>
+                  <a 
+                    href="https://www.tiktok.com/@blackdiamondbraids" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-3 hover:text-white transition-colors"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                      <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+                    </svg>
+                    @blackdiamondbraids (TikTok)
+                  </a>
                 </li>
               </ul>
             </div>
@@ -829,6 +874,40 @@ export default function App() {
           </div>
         </div>
       </footer>
+      {/* Success Modal */}
+      <AnimatePresence>
+        {showSuccessModal && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowSuccessModal(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="relative w-full max-w-md bg-[#151515] rounded-[40px] p-10 text-center border border-white/10 shadow-2xl"
+            >
+              <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-8">
+                <CheckCircle2 size={40} className="text-emerald-500" />
+              </div>
+              <h3 className="text-3xl font-serif font-medium mb-4">Booking Confirmed!</h3>
+              <p className="text-white/60 mb-8 leading-relaxed">
+                Thank you for choosing Black Diamond Braids. We've received your request and will contact you shortly with the final details.
+              </p>
+              <button 
+                onClick={() => setShowSuccessModal(false)}
+                className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all shadow-lg shadow-[#ff0090]/20"
+              >
+                Great, thanks!
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

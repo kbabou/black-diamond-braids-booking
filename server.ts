@@ -5,6 +5,7 @@ import Stripe from "stripe";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
+import nodemailer from "nodemailer";
 
 dotenv.config();
 
@@ -56,6 +57,70 @@ app.use(express.json());
 
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 
+// Email Transporter
+const transporter = nodemailer.createTransport({
+  host: process.env.EMAIL_HOST,
+  port: Number(process.env.EMAIL_PORT) || 587,
+  secure: process.env.EMAIL_SECURE === 'true',
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS,
+  },
+});
+
+async function sendConfirmationEmail(booking: {
+  customerName: string;
+  customerEmail: string;
+  serviceName: string;
+  date: string;
+  isTBD: boolean;
+}) {
+  if (!process.env.EMAIL_USER) {
+    console.log("Email not configured, skipping confirmation email.");
+    return;
+  }
+
+  const mailOptions = {
+    from: `"Black Diamond Braids" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
+    to: booking.customerEmail,
+    subject: "Booking Confirmation - Black Diamond Braids",
+    html: `
+      <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+        <h2 style="color: #ff0090; text-align: center;">Booking Confirmed!</h2>
+        <p>Hi ${booking.customerName},</p>
+        <p>Thank you for choosing <strong>Black Diamond Braids & Weaves</strong>. Your appointment has been successfully scheduled.</p>
+        
+        <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; margin: 20px 0;">
+          <p style="margin: 5px 0;"><strong>Service:</strong> ${booking.serviceName}</p>
+          <p style="margin: 5px 0;"><strong>Date & Time:</strong> ${booking.date}</p>
+          <p style="margin: 5px 0;"><strong>Location:</strong> 123 Example St, Marietta, GA 30067 (Private Home-Based Studio)</p>
+        </div>
+
+        ${booking.isTBD ? `
+          <p style="color: #666; font-style: italic;">Note: Since you booked a custom style, we will contact you shortly to discuss the specific details and determine the final price.</p>
+        ` : `
+          <p>Your deposit has been received. The remaining balance will be due at the time of your appointment.</p>
+        `}
+
+        <p>If you need to reschedule or have any questions, please contact us at <strong>(555) 010-0000</strong>.</p>
+        
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 30px 0;" />
+        <p style="font-size: 12px; color: #999; text-align: center;">
+          Black Diamond Braids & Weaves<br />
+          123 Example St, Marietta, GA 30067
+        </p>
+      </div>
+    `,
+  };
+
+  try {
+    await transporter.sendMail(mailOptions);
+    console.log(`Confirmation email sent to ${booking.customerEmail}`);
+  } catch (error) {
+    console.error("Error sending confirmation email:", error);
+  }
+}
+
 // API Routes
 app.get("/api/services", (req, res) => {
   const services = db.prepare("SELECT * FROM services").all();
@@ -88,7 +153,17 @@ app.post("/api/create-checkout-session", async (req, res) => {
     // No deposit needed for TBD services
     db.prepare("INSERT INTO bookings (service_id, customer_name, customer_email, booking_date, status) VALUES (?, ?, ?, ?, ?)")
       .run(serviceId, customerName, customerEmail, date, 'confirmed');
-    return res.json({ success: true, url: `${process.env.APP_URL}/booking-success?direct=true` });
+    
+    // Send confirmation email
+    sendConfirmationEmail({
+      customerName,
+      customerEmail,
+      serviceName: service.name,
+      date,
+      isTBD: true
+    });
+
+    return res.json({ success: true, url: `${process.env.APP_URL}/?direct=true` });
   }
 
   try {
@@ -108,8 +183,8 @@ app.post("/api/create-checkout-session", async (req, res) => {
         },
       ],
       mode: "payment",
-      success_url: `${process.env.APP_URL}/booking-success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${process.env.APP_URL}/booking-cancel`,
+      success_url: `${process.env.APP_URL}/?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${process.env.APP_URL}/`,
       customer_email: customerEmail,
       metadata: {
         serviceId,
@@ -145,6 +220,16 @@ app.get("/api/booking-confirm", async (req, res) => {
       if (!existing) {
         db.prepare("INSERT INTO bookings (service_id, customer_name, customer_email, booking_date, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?)")
           .run(serviceId, customerName, customerEmail, date, session.payment_intent as string, 'confirmed');
+        
+        // Send confirmation email
+        const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
+        sendConfirmationEmail({
+          customerName,
+          customerEmail,
+          serviceName: service.name,
+          date,
+          isTBD: false
+        });
       }
       
       res.json({ success: true, booking: { serviceId, date, customerName } });
