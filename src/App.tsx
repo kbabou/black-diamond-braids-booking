@@ -868,6 +868,23 @@ export default function App() {
           <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/40">
             <p>© 2024 Black Diamond Braids & Weaves. All rights reserved.</p>
             <div className="flex gap-8">
+              <button 
+                onClick={async () => {
+                  const email = prompt("Enter email to send test to:");
+                  if (email) {
+                    try {
+                      const res = await fetch(`/api/test-email?email=${encodeURIComponent(email)}`);
+                      const data = await res.json();
+                      alert(data.success ? "Test email sent! Check your inbox." : `Error: ${data.error}`);
+                    } catch (err) {
+                      alert("Failed to connect to server.");
+                    }
+                  }
+                }}
+                className="hover:text-white transition-colors opacity-20 hover:opacity-100 cursor-pointer"
+              >
+                Test Email
+              </button>
               <a href="#" className="hover:text-white transition-colors">Privacy Policy</a>
               <a href="#" className="hover:text-white transition-colors">Terms of Service</a>
             </div>

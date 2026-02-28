@@ -6,6 +6,12 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import nodemailer from "nodemailer";
+import dns from "dns";
+
+// Force IPv4 resolution globally to prevent ENETUNREACH errors on IPv6-enabled networks like Render
+if (dns.setDefaultResultOrder) {
+  dns.setDefaultResultOrder("ipv4first");
+}
 
 dotenv.config();
 
@@ -66,7 +72,9 @@ const transporter = nodemailer.createTransport({
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
-});
+  // Force IPv4 to avoid ENETUNREACH errors on IPv6-enabled networks like Render
+  family: 4,
+} as any);
 
 async function sendConfirmationEmail(booking: {
   customerName: string;
@@ -75,8 +83,9 @@ async function sendConfirmationEmail(booking: {
   date: string;
   isTBD: boolean;
 }) {
+  console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
   if (!process.env.EMAIL_USER) {
-    console.log("Email not configured, skipping confirmation email.");
+    console.log("[Email] Error: EMAIL_USER environment variable is missing. Skipping email.");
     return;
   }
 
@@ -114,10 +123,11 @@ async function sendConfirmationEmail(booking: {
   };
 
   try {
+    console.log(`[Email] Attempting to send via ${process.env.EMAIL_HOST}:${process.env.EMAIL_PORT} (Secure: ${process.env.EMAIL_SECURE})...`);
     await transporter.sendMail(mailOptions);
-    console.log(`Confirmation email sent to ${booking.customerEmail}`);
+    console.log(`[Email] Success! Confirmation email sent to ${booking.customerEmail}`);
   } catch (error) {
-    console.error("Error sending confirmation email:", error);
+    console.error(`[Email] Failed to send to ${booking.customerEmail}:`, error);
   }
 }
 
@@ -125,6 +135,34 @@ async function sendConfirmationEmail(booking: {
 app.get("/api/services", (req, res) => {
   const services = db.prepare("SELECT * FROM services").all();
   res.json(services);
+});
+
+app.get("/api/test-email", async (req, res) => {
+  console.log("[Test Email] Endpoint hit!");
+  const testEmail = req.query.email as string || process.env.EMAIL_USER;
+  if (!testEmail) {
+    return res.status(400).json({ error: "No email provided and EMAIL_USER not set" });
+  }
+
+  console.log(`Attempting to send test email to ${testEmail}...`);
+  try {
+    await transporter.sendMail({
+      from: `"Black Diamond Braids Test" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
+      to: testEmail,
+      subject: "Test Email - Black Diamond Braids",
+      text: "This is a test email to verify your configuration is working!",
+      html: "<b>This is a test email to verify your configuration is working!</b>",
+    });
+    console.log("Test email sent successfully!");
+    res.json({ success: true, message: `Test email sent to ${testEmail}` });
+  } catch (error: any) {
+    console.error("Test email failed:", error);
+    res.status(500).json({ 
+      success: false, 
+      error: error.message,
+      details: "Check your Render logs for the full error stack."
+    });
+  }
 });
 
 app.post("/api/create-checkout-session", async (req, res) => {
