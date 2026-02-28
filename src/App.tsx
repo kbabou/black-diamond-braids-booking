@@ -1,0 +1,834 @@
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { 
+  Calendar, 
+  Clock, 
+  Scissors, 
+  Star, 
+  ChevronRight, 
+  MessageSquare, 
+  X, 
+  Camera, 
+  CheckCircle2,
+  Menu,
+  Instagram,
+  Phone,
+  MapPin
+} from 'lucide-react';
+import DatePicker from 'react-datepicker';
+import "react-datepicker/dist/react-datepicker.css";
+import { format } from 'date-fns';
+import { getStyleAdvice } from './services/geminiService';
+import Markdown from 'react-markdown';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+interface Service {
+  id: number;
+  name: string;
+  description: string;
+  price: number;
+  duration: number;
+  category: string;
+}
+
+export default function App() {
+  const [services, setServices] = useState<Service[]>([]);
+  const [selectedService, setSelectedService] = useState<Service | null>(null);
+  const [bookingDate, setBookingDate] = useState<Date | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiResponse, setAiResponse] = useState('');
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [bookingStep, setBookingStep] = useState(1);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [selectedTime, setSelectedTime] = useState<string | null>(null);
+
+  // Body scroll lock
+  useEffect(() => {
+    if (isBookingModalOpen || isAiModalOpen || isMenuOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'unset';
+    }
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
+  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen]);
+
+  useEffect(() => {
+    fetch('/api/services')
+      .then(res => res.json())
+      .then(data => setServices(data));
+  }, []);
+
+  const [isBookingLoading, setIsBookingLoading] = useState(false);
+
+  const handleBooking = async () => {
+    if (!selectedService || !bookingDate || !customerName || !customerEmail) return;
+    
+    setIsBookingLoading(true);
+    try {
+      const bookingDateTime = selectedTime && bookingDate 
+        ? `${format(bookingDate, 'PPP')} at ${selectedTime}`
+        : format(bookingDate!, 'PPP p');
+
+      const response = await fetch('/api/create-checkout-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serviceId: selectedService.id,
+          customerName,
+          customerEmail,
+          date: bookingDateTime,
+        }),
+      });
+
+      const data = await response.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        alert('Booking Error: ' + (data.error || 'Could not initiate payment. Please check if Stripe keys are configured in the Secrets panel.'));
+      }
+    } catch (err) {
+      console.error('Booking error:', err);
+      alert('Network Error: Could not connect to the server.');
+    } finally {
+      setIsBookingLoading(false);
+    }
+  };
+
+  const askAi = async () => {
+    if (!aiPrompt) return;
+    setIsAiLoading(true);
+    try {
+      const advice = await getStyleAdvice(aiPrompt);
+      setAiResponse(advice || 'Sorry, I could not generate advice at this time.');
+    } catch (error) {
+      setAiResponse('Error connecting to AI assistant.');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const timeSlots = [
+    '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM', 
+    '12:00 PM', '01:00 PM', '02:00 PM', '03:00 PM', 
+    '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM',
+    '08:00 PM', '09:00 PM'
+  ];
+
+  return (
+    <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">
+      {/* Navigation */}
+      <nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between h-20 items-center">
+            <button 
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="flex items-center gap-2 cursor-pointer group"
+            >
+              <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
+                <Scissors className="text-white w-5 h-5" />
+              </div>
+              <span className="text-xl font-serif font-bold tracking-tight text-white">Black Diamond</span>
+            </button>
+            
+            <div className="hidden md:flex items-center gap-8">
+              <a href="#services" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Services</a>
+              <a href="#gallery" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Gallery</a>
+              <a href="#about" className="text-sm font-medium hover:text-[#ff0090] transition-colors">About</a>
+              <button 
+                onClick={() => setIsAiModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-sm font-semibold hover:bg-[#ff0090]/20 transition-all"
+              >
+                <MessageSquare size={16} />
+                AI Style Guide
+              </button>
+              <button 
+                onClick={() => {
+                  setBookingStep(1);
+                  setIsBookingModalOpen(true);
+                }}
+                className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff33a3] transition-all shadow-lg shadow-[#ff0090]/20"
+              >
+                Book Now
+              </button>
+            </div>
+
+            <button className="md:hidden p-2 text-white" onClick={() => setIsMenuOpen(true)}>
+              <Menu size={24} />
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      {/* Mobile Menu Overlay - Moved to root level for better stacking */}
+      <AnimatePresence>
+        {isMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0, x: '100%' }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: '100%' }}
+            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+            className="fixed inset-0 z-[100] bg-[#0a0a0a] flex flex-col p-8 overflow-y-auto scrollbar-hide"
+          >
+            <div className="flex justify-between items-center mb-12">
+              <button 
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="flex items-center gap-2"
+              >
+                <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center">
+                  <Scissors className="text-white w-5 h-5" />
+                </div>
+                <span className="text-xl font-serif font-bold text-white">Black Diamond</span>
+              </button>
+              <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white">
+                <X size={24} />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-8">
+              <a 
+                href="#services" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                Services
+              </a>
+              <a 
+                href="#gallery" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                Gallery
+              </a>
+              <a 
+                href="#about" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                About
+              </a>
+              <button 
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setIsAiModalOpen(true);
+                }}
+                className="flex items-center gap-3 text-2xl font-medium text-[#ff0090]"
+              >
+                <MessageSquare size={24} />
+                AI Style Guide
+              </button>
+            </div>
+
+            <div className="mt-auto pt-12">
+              <button 
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setBookingStep(1);
+                  setIsBookingModalOpen(true);
+                }}
+                className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold shadow-xl shadow-[#ff0090]/20"
+              >
+                Book Now
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Hero Section */}
+      <section className="relative overflow-hidden pt-12 pb-20 lg:pt-32 lg:pb-40">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+          <div className="grid lg:grid-cols-2 gap-12 items-center">
+            <motion.div 
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6 }}
+              className="text-center lg:text-left"
+            >
+              <span className="inline-block px-4 py-1.5 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-6">
+                Black-Owned & Women-Owned
+              </span>
+              <h1 className="text-5xl sm:text-6xl lg:text-8xl font-serif font-medium leading-[1] sm:leading-[0.9] tracking-tighter mb-8">
+                Black Diamond <br />
+                <span className="italic text-[#ff0090]">Braids & Weaves.</span>
+              </h1>
+              <p className="text-base sm:text-lg text-white/70 max-w-lg mx-auto lg:mx-0 mb-10 leading-relaxed">
+                Experience the artistry of professional hair braiding in our private, home-based studio. From classic knotless to intricate cornrows, we celebrate your natural beauty with every stitch.
+              </p>
+              <div className="flex flex-col sm:flex-row justify-center lg:justify-start gap-4">
+                <button 
+                  onClick={() => setIsBookingModalOpen(true)}
+                  className="px-8 py-4 rounded-full bg-[#ff0090] text-white font-semibold hover:bg-[#ff33a3] transition-all shadow-xl shadow-[#ff0090]/20"
+                >
+                  Schedule Appointment
+                </button>
+                <button 
+                  onClick={() => setIsAiModalOpen(true)}
+                  className="px-8 py-4 rounded-full border border-white/20 font-semibold hover:bg-white/5 transition-all"
+                >
+                  Consult with AI
+                </button>
+              </div>
+            </motion.div>
+
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.8, delay: 0.2 }}
+              className="relative"
+            >
+              <div className="aspect-[4/5] rounded-[40px] overflow-hidden shadow-2xl border border-white/10">
+                <img 
+                  src="https://picsum.photos/seed/braids1/800/1000" 
+                  alt="Braiding Art" 
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              <div className="absolute -bottom-6 -left-6 bg-[#151515] p-6 rounded-3xl shadow-xl flex items-center gap-4 border border-white/10">
+                <div className="flex -space-x-3">
+                  {[1,2,3].map(i => (
+                    <img 
+                      key={i}
+                      src={`https://picsum.photos/seed/user${i}/100/100`} 
+                      className="w-10 h-10 rounded-full border-2 border-[#151515] object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ))}
+                </div>
+                <div>
+                  <div className="flex text-[#ff0090] mb-0.5">
+                    {[1,2,3,4,5].map(i => <Star key={i} size={12} fill="currentColor" />)}
+                  </div>
+                  <p className="text-xs font-bold text-white">500+ Happy Clients</p>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+        
+        {/* Background Elements */}
+        <div className="absolute top-1/2 right-0 -translate-y-1/2 w-96 h-96 bg-[#ff0090]/5 blur-[120px] rounded-full" />
+        <div className="absolute bottom-0 left-1/4 w-64 h-64 bg-[#ff0090]/5 blur-[100px] rounded-full" />
+      </section>
+
+      {/* Services Section */}
+      <section id="services" className="py-24 bg-[#050505]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-16">
+            <h2 className="text-4xl font-serif font-medium mb-4">Our Signature Styles</h2>
+            <p className="text-white/60">Expertly crafted, long-lasting, and protective.</p>
+          </div>
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {services.map((service) => (
+              <motion.div 
+                key={service.id}
+                whileHover={{ y: -8 }}
+                className="group p-8 rounded-[32px] bg-[#151515] border border-white/5 hover:border-[#ff0090]/20 transition-all cursor-pointer"
+                onClick={() => {
+                  setSelectedService(service);
+                  setBookingStep(1);
+                  setIsBookingModalOpen(true);
+                }}
+              >
+                <div className="flex justify-between items-start mb-6">
+                  <div className="w-12 h-12 rounded-2xl bg-[#ff0090]/10 flex items-center justify-center text-[#ff0090]">
+                    <Scissors size={24} />
+                  </div>
+                  <span className="text-xl font-bold font-serif text-[#ff0090]">
+                    {service.price === 0 ? "TBD" : `$${service.price / 100}`}
+                  </span>
+                </div>
+                <h3 className="text-xl font-bold mb-2 text-white">{service.name}</h3>
+                <p className="text-sm text-white/60 mb-6 line-clamp-2">{service.description}</p>
+                <div className="flex items-center gap-4 text-xs font-semibold text-white/40">
+                  <span className="flex items-center gap-1.5">
+                    <Clock size={14} />
+                    {service.duration} mins
+                  </span>
+                  <span className="px-2 py-1 rounded-md bg-white/5 uppercase tracking-wider">
+                    {service.category}
+                  </span>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Booking Modal */}
+      <AnimatePresence>
+        {isBookingModalOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsBookingModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl bg-[#151515] rounded-[32px] sm:rounded-[40px] shadow-2xl overflow-hidden border border-white/10 max-h-[90vh] flex flex-col"
+            >
+              <div className="flex flex-col md:flex-row h-full overflow-hidden">
+                {/* Sidebar */}
+                <div className="hidden md:flex w-1/3 bg-black p-8 flex-col justify-between text-white border-r border-white/5 shrink-0">
+                  <div>
+                    <h3 className="text-2xl font-serif font-medium mb-8">Book Your Session</h3>
+                    <div className="space-y-6">
+                      <div className={cn("flex items-center gap-3 transition-opacity", bookingStep >= 1 ? "opacity-100" : "opacity-40")}>
+                        <div className="w-8 h-8 rounded-full border border-[#ff0090] flex items-center justify-center text-xs font-bold text-[#ff0090]">1</div>
+                        <span className="text-sm font-medium">Select Service</span>
+                      </div>
+                      <div className={cn("flex items-center gap-3 transition-opacity", bookingStep >= 2 ? "opacity-100" : "opacity-40")}>
+                        <div className="w-8 h-8 rounded-full border border-[#ff0090] flex items-center justify-center text-xs font-bold text-[#ff0090]">2</div>
+                        <span className="text-sm font-medium">Date & Time</span>
+                      </div>
+                      <div className={cn("flex items-center gap-3 transition-opacity", bookingStep >= 3 ? "opacity-100" : "opacity-40")}>
+                        <div className="w-8 h-8 rounded-full border border-[#ff0090] flex items-center justify-center text-xs font-bold text-[#ff0090]">3</div>
+                        <span className="text-sm font-medium">Details</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-xs text-white/40 leading-relaxed">
+                    A 20% deposit is required to secure your booking. The remaining balance is due at the time of service.
+                  </div>
+                </div>
+
+                {/* Content */}
+                <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
+                  <button 
+                    onClick={() => setIsBookingModalOpen(false)}
+                    className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/5 rounded-full transition-colors text-white z-10"
+                  >
+                    <X size={20} />
+                  </button>
+
+                  {bookingStep === 1 && (
+                    <div className="space-y-6">
+                      <h4 className="text-xl font-bold text-white">Choose a service</h4>
+                      <div className="grid gap-3">
+                        {services.map(s => (
+                          <button
+                            key={s.id}
+                            onClick={() => {
+                              setSelectedService(s);
+                              setBookingStep(2);
+                            }}
+                            className={cn(
+                              "w-full p-4 rounded-2xl border text-left transition-all",
+                              selectedService?.id === s.id 
+                                ? "border-[#ff0090] bg-[#ff0090]/5" 
+                                : "border-white/10 hover:border-white/30 text-white"
+                            )}
+                          >
+                            <div className="flex justify-between items-center">
+                              <span className="font-bold">{s.name}</span>
+                              <span className="text-sm font-serif text-[#ff0090]">
+                                {s.price === 0 ? "TBD" : `$${s.price / 100}`}
+                              </span>
+                            </div>
+                            <p className="text-xs text-white/50 mt-1">{s.duration} mins</p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {bookingStep === 2 && (
+                    <div className="space-y-6">
+                      <h4 className="text-xl font-bold text-white">Select Date & Time</h4>
+                      <div className="flex flex-col gap-6">
+                        <div className="flex justify-center scale-90 sm:scale-100 origin-top">
+                          <DatePicker
+                            selected={bookingDate}
+                            onChange={(date) => setBookingDate(date)}
+                            inline
+                            minDate={new Date()}
+                            dateFormat="MMMM d, yyyy"
+                            showMonthDropdown={false}
+                            showYearDropdown={false}
+                            dropdownMode="select"
+                          />
+                        </div>
+                        
+                        {bookingDate && (
+                          <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
+                            <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
+                            <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                              {timeSlots.map(time => (
+                                <button
+                                  key={time}
+                                  onClick={() => setSelectedTime(time)}
+                                  className={cn(
+                                    "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-200",
+                                    selectedTime === time
+                                      ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20 scale-105"
+                                      : "border-white/5 bg-white/5 text-white/60 hover:border-white/20 hover:bg-white/10"
+                                  )}
+                                >
+                                  {time}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <button 
+                        disabled={!bookingDate || !selectedTime}
+                        onClick={() => setBookingStep(3)}
+                        className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold disabled:opacity-50 mt-4"
+                      >
+                        Continue
+                      </button>
+                    </div>
+                  )}
+
+                  {bookingStep === 3 && (
+                    <div className="space-y-6">
+                      <h4 className="text-xl font-bold text-white">Your Details</h4>
+                      <div className="space-y-4">
+                        <div>
+                          <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Full Name</label>
+                          <input 
+                            type="text" 
+                            value={customerName}
+                            onChange={(e) => setCustomerName(e.target.value)}
+                            className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
+                            placeholder="Jane Doe"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Email Address</label>
+                          <input 
+                            type="email" 
+                            value={customerEmail}
+                            onChange={(e) => setCustomerEmail(e.target.value)}
+                            className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
+                            placeholder="jane@example.com"
+                          />
+                        </div>
+                      </div>
+                      
+                      <div className="p-6 rounded-3xl bg-[#ff0090]/5 border border-[#ff0090]/10 space-y-4">
+                        <div className="flex items-start gap-3 text-xs text-white/70">
+                          <div className="w-5 h-5 rounded-full bg-[#ff0090]/20 flex items-center justify-center shrink-0 mt-0.5">
+                            <MapPin size={12} className="text-[#ff0090]" />
+                          </div>
+                          <p>
+                            <span className="font-bold text-white">Location Note:</span> This is a private, home-based studio. The full address and arrival instructions will be sent in your confirmation email.
+                          </p>
+                        </div>
+                        <div className="pt-2 border-t border-white/5">
+                          {selectedService!.price > 0 ? (
+                            <>
+                              <div className="flex justify-between items-center mb-2">
+                                <span className="text-sm font-medium text-white">Service Total</span>
+                                <span className="font-bold text-white">${selectedService!.price / 100}</span>
+                              </div>
+                              <div className="flex justify-between items-center text-[#ff0090]">
+                                <span className="text-sm font-bold">Deposit Due Now (20%)</span>
+                                <span className="font-bold">${(selectedService!.price * 0.2) / 100}</span>
+                              </div>
+                            </>
+                          ) : (
+                            <div className="flex justify-between items-center py-2">
+                              <span className="text-sm font-bold text-[#ff0090]">Price To Be Determined</span>
+                              <span className="text-xs text-white/40 italic">After Consultation</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button 
+                        onClick={handleBooking}
+                        disabled={isBookingLoading}
+                        className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {isBookingLoading ? (
+                          <>
+                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            Processing...
+                          </>
+                        ) : (
+                          selectedService?.price === 0 ? 'Request Consultation & Book' : 'Pay Deposit & Book'
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* AI Modal */}
+      <AnimatePresence>
+        {isAiModalOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsAiModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-xl bg-[#151515] rounded-[40px] shadow-2xl overflow-hidden p-8 border border-white/10 max-h-[90vh] overflow-y-auto scrollbar-hide"
+            >
+              <button 
+                onClick={() => setIsAiModalOpen(false)}
+                className="absolute top-6 right-6 p-2 hover:bg-white/5 rounded-full transition-colors text-white"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="flex items-center gap-3 mb-8">
+                <div className="w-12 h-12 rounded-2xl bg-[#ff0090] flex items-center justify-center text-white">
+                  <MessageSquare size={24} />
+                </div>
+                <div>
+                  <h3 className="text-xl font-bold text-white">AI Style Consultant</h3>
+                  <p className="text-xs text-white/50">Ask anything about styles or maintenance</p>
+                </div>
+              </div>
+
+              <div className="space-y-6">
+                <div className="max-h-[300px] overflow-y-auto space-y-4 mb-6">
+                  {aiResponse ? (
+                    <div className="p-6 rounded-3xl bg-black border border-white/5 prose prose-invert prose-sm max-w-none">
+                      <Markdown>{aiResponse}</Markdown>
+                    </div>
+                  ) : (
+                    <p className="text-center text-white/40 py-12 italic">
+                      "I'm looking for a style that lasts 6 weeks and is good for the gym..."
+                    </p>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <textarea 
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder="Describe your hair type or the look you want..."
+                    className="w-full p-4 pr-16 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all resize-none h-24 text-white"
+                  />
+                  <button 
+                    onClick={askAi}
+                    disabled={isAiLoading || !aiPrompt}
+                    className="absolute bottom-4 right-4 p-3 rounded-xl bg-[#ff0090] text-white hover:bg-[#ff33a3] transition-all disabled:opacity-50"
+                  >
+                    {isAiLoading ? (
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <ChevronRight size={20} />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Gallery Section */}
+      <section id="gallery" className="py-24 bg-[#0a0a0a]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-col md:flex-row justify-between items-end mb-16 gap-6">
+              <div className="max-w-xl">
+                <h2 className="text-4xl sm:text-5xl font-serif font-medium mb-6">Our Portfolio</h2>
+                <p className="text-white/60 leading-relaxed">
+                  Take a look at some of our recent transformations. Each style is customized to our client's unique features and hair health.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-4 sm:gap-8">
+                <a 
+                  href="https://www.instagram.com/blackdiamondbraidss/" 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-[#ff0090] font-bold hover:underline"
+                >
+                  <Instagram size={20} />
+                  Instagram
+                </a>
+                <a 
+                  href="https://tiktok.com/@blackdiamondbraids" 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-[#ff0090] font-bold hover:underline"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+                    <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+                  </svg>
+                  TikTok
+                </a>
+              </div>
+            </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            {[
+              { id: 'braids2', title: 'Knotless Braids' },
+              { id: 'braids3', title: 'Boho Braids' },
+              { id: 'braids4', title: 'Stitch Braids' },
+              { id: 'braids5', title: 'Traditional Sew-in' },
+              { id: 'braids6', title: 'Fulani Braids' },
+              { id: 'braids7', title: 'Passion Twists' },
+              { id: 'braids8', title: 'Butterfly Locs' },
+              { id: 'braids9', title: 'Box Braids' }
+            ].map((item, i) => (
+              <motion.div
+                key={item.id}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: i * 0.1 }}
+                className="group relative aspect-[3/4] rounded-3xl overflow-hidden border border-white/10"
+              >
+                <img 
+                  src={`https://picsum.photos/seed/${item.id}/600/800`} 
+                  alt={item.title}
+                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                  referrerPolicy="no-referrer"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-6">
+                  <p className="text-white font-bold text-sm">{item.title}</p>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* About Section */}
+      <section id="about" className="py-24 bg-[#050505] overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid lg:grid-cols-2 gap-16 items-center">
+            <div className="relative">
+              <div className="aspect-square rounded-[40px] overflow-hidden border border-white/10">
+                <img 
+                  src="https://picsum.photos/seed/salon-owner/800/800" 
+                  alt="About Black Diamond" 
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              <div className="absolute -bottom-8 -right-8 w-48 h-48 bg-[#ff0090] rounded-[32px] p-8 flex flex-col justify-center text-white shadow-2xl">
+                <span className="text-4xl font-serif font-bold mb-1">6+</span>
+                <span className="text-xs font-bold uppercase tracking-widest opacity-80">Years of Experience</span>
+              </div>
+            </div>
+
+            <div>
+              <span className="text-[#ff0090] font-bold uppercase tracking-widest text-xs mb-6 block">Our Story</span>
+              <h2 className="text-4xl sm:text-5xl font-serif font-medium mb-8 leading-tight">
+                Crafting Beauty with <br />
+                <span className="italic">Precision & Passion.</span>
+              </h2>
+              <div className="space-y-6 text-white/70 leading-relaxed">
+                <p>
+                  At Black Diamond Braids & Weaves, we believe that your hair is your crown. Founded with a vision to provide premium, professional hair services to the Marietta community, we specialize in protective styles that don't just look amazing but also promote healthy hair growth.
+                </p>
+                <p>
+                  Our private, home-based studio offers a comfortable and intimate setting where artistry meets excellence. This personalized environment allows for a focused, one-on-one experience, ensuring that every braid, every stitch, and every weave is executed with meticulous attention to detail.
+                </p>
+                <div className="grid grid-cols-2 gap-8 pt-6">
+                  <div>
+                    <h4 className="text-white font-bold mb-2">Quality First</h4>
+                    <p className="text-sm">We use only the finest products and techniques to ensure longevity and hair health.</p>
+                  </div>
+                  <div>
+                    <h4 className="text-white font-bold mb-2">Expert Stylists</h4>
+                    <p className="text-sm">Our team is continuously trained in the latest trends and traditional techniques.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="bg-black text-white py-20 border-t border-white/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid md:grid-cols-4 gap-12 mb-16">
+            <div className="col-span-2">
+              <button 
+                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                className="flex items-center gap-2 mb-6 cursor-pointer group"
+              >
+                <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
+                  <Scissors className="text-white w-5 h-5" />
+                </div>
+                <span className="text-2xl font-serif font-bold text-white">Black Diamond</span>
+              </button>
+              <p className="text-white/60 max-w-md leading-relaxed">
+                Premium hair braiding and weaves in Marietta, GA. Dedicated to providing high-quality, professional services that protect your hair and enhance your natural beauty.
+              </p>
+            </div>
+            <div>
+              <h4 className="font-bold mb-6 text-[#ff0090]">Contact</h4>
+              <ul className="space-y-4 text-sm text-white/60">
+                <li className="flex items-center gap-3 hover:text-white transition-colors">
+                  <Phone size={16} />
+                  (555) 010-0000
+                </li>
+                <li className="flex items-start gap-3 hover:text-white transition-colors">
+                  <MapPin size={16} className="mt-1 shrink-0" />
+                  <span>
+                    123 Example St, Marietta, GA 30067<br />
+                    <span className="text-[10px] text-[#ff0090] font-bold uppercase">Private Home-Based Studio</span>
+                  </span>
+                </li>
+                <li className="flex items-center gap-3 hover:text-white transition-colors">
+                  <Instagram size={16} />
+                  @blackdiamondbraidss
+                </li>
+                <li className="flex items-center gap-3 hover:text-white transition-colors">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                    <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+                  </svg>
+                  @blackdiamondbraids (TikTok)
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h4 className="font-bold mb-6 text-[#ff0090]">Hours</h4>
+              <ul className="space-y-4 text-sm text-white/60">
+                <li>Mon - Sun: 8am - 10pm</li>
+                <li>Open 7 Days a Week</li>
+              </ul>
+            </div>
+          </div>
+          <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/40">
+            <p>© 2024 Black Diamond Braids & Weaves. All rights reserved.</p>
+            <div className="flex gap-8">
+              <a href="#" className="hover:text-white transition-colors">Privacy Policy</a>
+              <a href="#" className="hover:text-white transition-colors">Terms of Service</a>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
