@@ -280,25 +280,25 @@ app.post("/api/bookings/cancel", authenticate, (req: any, res) => {
 });
 
 // Helper for availability check
-function isSlotAvailable(dateStr: string, durationMins: number) {
+function isSlotAvailable(dateStr: string, durationMins: number): boolean {
   const requestedStart = new Date(dateStr).getTime();
   const requestedEnd = requestedStart + durationMins * 60 * 1000;
 
-  const overlaps = db.prepare(`
-    SELECT * FROM bookings 
-    WHERE status != 'cancelled' 
-    AND (
-      (datetime(booking_date) < datetime(?, 'unixepoch') AND datetime(booking_date, '+' || duration || ' minutes') > datetime(?, 'unixepoch'))
-      OR (datetime(booking_date) < datetime(?, 'unixepoch') AND datetime(booking_date, '+' || duration || ' minutes') > datetime(?, 'unixepoch'))
-      OR (datetime(booking_date) >= datetime(?, 'unixepoch') AND datetime(booking_date) < datetime(?, 'unixepoch'))
-    )
-  `).all(
-    requestedStart / 1000, requestedStart / 1000,
-    requestedEnd / 1000, requestedEnd / 1000,
-    requestedStart / 1000, requestedEnd / 1000
-  );
+  const bookings = db.prepare(`
+    SELECT booking_date, duration FROM bookings 
+    WHERE status != 'cancelled'
+  `).all() as any[];
 
-  return overlaps.length === 0;
+  for (const booking of bookings) {
+    const existingStart = new Date(booking.booking_date).getTime();
+    const existingEnd = existingStart + booking.duration * 60 * 1000;
+
+    // Check if there's any overlap
+    const overlaps = requestedStart < existingEnd && requestedEnd > existingStart;
+    if (overlaps) return false;
+  }
+
+  return true;
 }
 
 // API Routes
