@@ -13,7 +13,11 @@ import {
   Menu,
   Instagram,
   Phone,
-  MapPin
+  MapPin,
+  User,
+  LogOut,
+  Mail,
+  ArrowRight
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -51,12 +55,67 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [user, setUser] = useState<any>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isDashboardOpen, setIsDashboardOpen] = useState(false);
+  const [myBookings, setMyBookings] = useState<any[]>([]);
+  const [bookedSlots, setBookedSlots] = useState<any[]>([]);
+  const [authEmail, setAuthEmail] = useState('');
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
+
+  // Auth & Data Fetching
+  const fetchUser = async () => {
+    try {
+      const res = await fetch('/api/auth/me');
+      if (res.ok) {
+        const data = await res.json();
+        setUser(data);
+      }
+    } catch (err) {}
+  };
+
+  const fetchMyBookings = async () => {
+    try {
+      const res = await fetch('/api/my-bookings');
+      if (res.ok) {
+        const data = await res.json();
+        setMyBookings(data);
+      }
+    } catch (err) {}
+  };
+
+  const fetchBookedSlots = async () => {
+    try {
+      const res = await fetch('/api/booked-slots');
+      if (res.ok) {
+        const data = await res.json();
+        setBookedSlots(data);
+      }
+    } catch (err) {}
+  };
+
+  useEffect(() => {
+    fetchUser();
+    fetchBookedSlots();
+  }, []);
+
+  useEffect(() => {
+    if (user) fetchMyBookings();
+  }, [user]);
 
   // Check for success URL parameters
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sessionId = params.get('session_id');
     const direct = params.get('direct');
+    const token = params.get('token');
+
+    if (token) {
+      // Magic link verification handled by backend redirect, but we can check if we're logged in now
+      fetchUser();
+      window.history.replaceState({}, '', window.location.pathname);
+    }
 
     if (direct === 'true') {
       setShowSuccessModal(true);
@@ -67,15 +126,92 @@ export default function App() {
         .then(data => {
           if (data.success) {
             setShowSuccessModal(true);
+            fetchBookedSlots();
+            if (user) fetchMyBookings();
           }
           window.history.replaceState({}, '', window.location.pathname);
         });
     }
-  }, []);
+  }, [user]);
+
+  // Google Login Init
+  useEffect(() => {
+    if (isAuthModalOpen && (window as any).google) {
+      (window as any).google.accounts.id.initialize({
+        client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+        callback: handleGoogleLogin
+      });
+      (window as any).google.accounts.id.renderButton(
+        document.getElementById("google-login-btn"),
+        { theme: "outline", size: "large", width: "100%" }
+      );
+    }
+  }, [isAuthModalOpen]);
+
+  const handleGoogleLogin = async (response: any) => {
+    try {
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: response.credential })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setUser(data.user);
+        setIsAuthModalOpen(false);
+      }
+    } catch (err) {
+      alert("Google login failed");
+    }
+  };
+
+  const handleMagicLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsAuthLoading(true);
+    setAuthMessage('');
+    try {
+      const res = await fetch('/api/auth/magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: authEmail })
+      });
+      if (res.ok) {
+        setAuthMessage('Magic link sent! Check your email.');
+      } else {
+        setAuthMessage('Failed to send magic link.');
+      }
+    } catch (err) {
+      setAuthMessage('Error connecting to server.');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setUser(null);
+    setMyBookings([]);
+    setIsDashboardOpen(false);
+  };
+
+  const cancelBooking = async (id: number) => {
+    if (!confirm("Are you sure you want to cancel this appointment?")) return;
+    try {
+      const res = await fetch('/api/bookings/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: id })
+      });
+      if (res.ok) {
+        fetchMyBookings();
+        fetchBookedSlots();
+      }
+    } catch (err) {}
+  };
 
   // Body scroll lock
   useEffect(() => {
-    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal) {
+    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -110,6 +246,7 @@ export default function App() {
           customerName,
           customerEmail,
           date: bookingDateTime,
+          userId: user?.id || null
         }),
       });
 
@@ -174,6 +311,24 @@ export default function App() {
                 <MessageSquare size={16} />
                 AI Style Guide
               </button>
+              
+              {user ? (
+                <button 
+                  onClick={() => setIsDashboardOpen(true)}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:bg-white/5 transition-all"
+                >
+                  <User size={16} />
+                  My Account
+                </button>
+              ) : (
+                <button 
+                  onClick={() => setIsAuthModalOpen(true)}
+                  className="text-sm font-semibold hover:text-[#ff0090] transition-colors"
+                >
+                  Log In
+                </button>
+              )}
+
               <button 
                 onClick={() => {
                   setBookingStep(1);
@@ -495,20 +650,37 @@ export default function App() {
                           <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
                             <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
-                              {timeSlots.map(time => (
-                                <button
-                                  key={time}
-                                  onClick={() => setSelectedTime(time)}
-                                  className={cn(
-                                    "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-200",
-                                    selectedTime === time
-                                      ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20 scale-105"
-                                      : "border-white/5 bg-white/5 text-white/60 hover:border-white/20 hover:bg-white/10"
-                                  )}
-                                >
-                                  {time}
-                                </button>
-                              ))}
+                              {timeSlots.map(time => {
+                                // Check for duration-based overlap
+                                const slotStart = new Date(`${format(bookingDate, 'yyyy-MM-dd')} ${time.replace(' AM', ':00 AM').replace(' PM', ':00 PM')}`).getTime();
+                                const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
+                                
+                                const isBooked = bookedSlots.some(bs => {
+                                  const bsStart = new Date(bs.booking_date).getTime();
+                                  const bsEnd = bsStart + bs.duration * 60 * 1000;
+                                  return (
+                                    (slotStart < bsEnd && slotEnd > bsStart)
+                                  );
+                                });
+
+                                return (
+                                  <button
+                                    key={time}
+                                    disabled={isBooked}
+                                    onClick={() => setSelectedTime(time)}
+                                    className={cn(
+                                      "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-200",
+                                      selectedTime === time
+                                        ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20 scale-105"
+                                        : isBooked 
+                                          ? "border-white/5 bg-white/5 text-white/10 cursor-not-allowed"
+                                          : "border-white/5 bg-white/5 text-white/60 hover:border-white/20 hover:bg-white/10"
+                                    )}
+                                  >
+                                    {time}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -891,6 +1063,207 @@ export default function App() {
           </div>
         </div>
       </footer>
+      {/* Auth Modal */}
+      <AnimatePresence>
+        {isAuthModalOpen && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsAuthModalOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-md bg-[#151515] rounded-[40px] p-10 border border-white/10 shadow-2xl"
+            >
+              <button 
+                onClick={() => setIsAuthModalOpen(false)}
+                className="absolute top-6 right-6 p-2 hover:bg-white/5 rounded-full transition-colors text-white"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="text-center mb-10">
+                <div className="w-16 h-16 bg-[#ff0090]/10 rounded-2xl flex items-center justify-center mx-auto mb-6">
+                  <User size={32} className="text-[#ff0090]" />
+                </div>
+                <h3 className="text-2xl font-serif font-medium mb-2">Welcome Back</h3>
+                <p className="text-white/40 text-sm">Log in to manage your appointments</p>
+              </div>
+
+              <div className="space-y-6">
+                <div id="google-login-btn" className="w-full"></div>
+                
+                <div className="relative">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-white/5"></div>
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase tracking-widest">
+                    <span className="bg-[#151515] px-4 text-white/20">or magic link</span>
+                  </div>
+                </div>
+
+                <form onSubmit={handleMagicLink} className="space-y-4">
+                  <div className="relative">
+                    <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-white/20" size={18} />
+                    <input 
+                      type="email" 
+                      required
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      placeholder="Enter your email"
+                      className="w-full p-4 pl-12 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
+                    />
+                  </div>
+                  <button 
+                    type="submit"
+                    disabled={isAuthLoading}
+                    className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {isAuthLoading ? (
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        Send Magic Link
+                        <ArrowRight size={18} />
+                      </>
+                    )}
+                  </button>
+                  {authMessage && (
+                    <p className="text-center text-xs font-medium text-[#ff0090] animate-in fade-in slide-in-from-top-1">
+                      {authMessage}
+                    </p>
+                  )}
+                </form>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Dashboard Modal */}
+      <AnimatePresence>
+        {isDashboardOpen && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsDashboardOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-4xl bg-[#151515] rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+            >
+              <div className="p-8 border-b border-white/5 flex justify-between items-center bg-black/20">
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-[#ff0090]/10 flex items-center justify-center">
+                    <User className="text-[#ff0090]" size={24} />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-white">{user?.name || user?.email}</h3>
+                    <p className="text-xs text-white/40">Manage your appointments</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-4">
+                  <button 
+                    onClick={handleLogout}
+                    className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 transition-all"
+                  >
+                    <LogOut size={14} />
+                    Logout
+                  </button>
+                  <button 
+                    onClick={() => setIsDashboardOpen(false)}
+                    className="p-2 hover:bg-white/5 rounded-full transition-colors text-white"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-8 scrollbar-hide">
+                <h4 className="text-lg font-bold mb-6 flex items-center gap-2">
+                  <Calendar size={20} className="text-[#ff0090]" />
+                  Upcoming Appointments
+                </h4>
+
+                {myBookings.length > 0 ? (
+                  <div className="grid gap-4">
+                    {myBookings.map(booking => (
+                      <div 
+                        key={booking.id}
+                        className="p-6 rounded-3xl bg-black/40 border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6"
+                      >
+                        <div className="flex items-center gap-6">
+                          <div className="w-14 h-14 rounded-2xl bg-[#ff0090]/5 flex items-center justify-center text-[#ff0090] shrink-0">
+                            <Scissors size={28} />
+                          </div>
+                          <div>
+                            <h5 className="font-bold text-white text-lg">{booking.service_name}</h5>
+                            <div className="flex flex-wrap gap-4 mt-1">
+                              <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                <Calendar size={12} />
+                                {booking.booking_date}
+                              </span>
+                              <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                <Clock size={12} />
+                                {booking.duration} mins
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-4 w-full sm:w-auto">
+                          <span className={cn(
+                            "px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest",
+                            booking.status === 'confirmed' ? "bg-emerald-500/10 text-emerald-500" :
+                            booking.status === 'cancelled' ? "bg-red-500/10 text-red-500" :
+                            "bg-amber-500/10 text-amber-500"
+                          )}>
+                            {booking.status}
+                          </span>
+                          {booking.status === 'confirmed' && (
+                            <button 
+                              onClick={() => cancelBooking(booking.id)}
+                              className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 transition-all ml-auto sm:ml-0"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-20 border-2 border-dashed border-white/5 rounded-[40px]">
+                    <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-6">
+                      <Calendar size={32} className="text-white/20" />
+                    </div>
+                    <p className="text-white/40 font-medium">No appointments found</p>
+                    <button 
+                      onClick={() => {
+                        setIsDashboardOpen(false);
+                        setIsBookingModalOpen(true);
+                      }}
+                      className="mt-6 text-[#ff0090] font-bold hover:underline"
+                    >
+                      Book your first session
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Success Modal */}
       <AnimatePresence>
         {showSuccessModal && (

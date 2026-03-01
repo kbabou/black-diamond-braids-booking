@@ -5,8 +5,12 @@ import Stripe from "stripe";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
-import nodemailer from "nodemailer";
+import { Resend } from 'resend';
 import dns from "dns";
+import jwt from "jsonwebtoken";
+import cookieParser from "cookie-parser";
+import { OAuth2Client } from "google-auth-library";
+import crypto from "crypto";
 
 // Force IPv4 resolution globally to prevent ENETUNREACH errors on IPv6-enabled networks like Render
 if (dns.setDefaultResultOrder) {
@@ -22,6 +26,21 @@ const db = new Database("salon.db");
 
 // Initialize database
 db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT,
+    google_id TEXT UNIQUE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS magic_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    token TEXT UNIQUE NOT NULL,
+    expires_at DATETIME NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS services (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -34,14 +53,25 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS bookings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     service_id INTEGER,
+    user_id INTEGER,
     customer_name TEXT NOT NULL,
     customer_email TEXT NOT NULL,
     booking_date TEXT NOT NULL,
+    duration INTEGER NOT NULL DEFAULT 60,
     status TEXT DEFAULT 'pending',
     payment_intent_id TEXT,
-    FOREIGN KEY (service_id) REFERENCES services (id)
+    FOREIGN KEY (service_id) REFERENCES services (id),
+    FOREIGN KEY (user_id) REFERENCES users (id)
   );
 `);
+
+// Migration: Add user_id and duration to bookings if they don't exist
+try {
+  db.exec("ALTER TABLE bookings ADD COLUMN user_id INTEGER REFERENCES users(id)");
+} catch (e) {}
+try {
+  db.exec("ALTER TABLE bookings ADD COLUMN duration INTEGER NOT NULL DEFAULT 60");
+} catch (e) {}
 
 // Seed services
 db.exec("DELETE FROM services");
@@ -60,12 +90,25 @@ insert.run("Other / Custom Style", "Don't see your style? Book this and we'll di
 
 const app = express();
 app.use(express.json());
+app.use(cookieParser());
 
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+const JWT_SECRET = process.env.JWT_SECRET || "salon-secret-key";
+const googleClient = process.env.VITE_GOOGLE_CLIENT_ID ? new OAuth2Client(process.env.VITE_GOOGLE_CLIENT_ID) : null;
+const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
-// Email - Resend
-import { Resend } from 'resend';
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Auth Middleware
+const authenticate = (req: any, res: any, next: any) => {
+  const token = req.cookies.auth_token;
+  if (!token) return res.status(401).json({ error: "Unauthorized" });
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    req.user = decoded;
+    next();
+  } catch (err) {
+    res.status(401).json({ error: "Invalid token" });
+  }
+};
 
 async function sendConfirmationEmail(booking: {
   customerName: string;
@@ -74,27 +117,37 @@ async function sendConfirmationEmail(booking: {
   date: string;
   isTBD: boolean;
 }) {
-  if (!booking.customerEmail) {
-    console.log('[Email] Error: No customer email. Skipping.');
+  console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
+  if (!resend) {
+    console.log("[Email] Error: RESEND_API_KEY environment variable is missing. Skipping email.");
     return;
   }
 
   try {
     await resend.emails.send({
-      from: 'onboarding@resend.dev',
-      to: 'studio@example.com',
+      from: 'Black Diamond Braids <onboarding@resend.dev>',
+      to: booking.customerEmail,
       subject: 'Booking Confirmation - Black Diamond Braids',
       html: `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
           <h2 style="color: #ff0090; text-align: center;">Booking Confirmed!</h2>
           <p>Hi ${booking.customerName},</p>
           <p>Thank you for choosing <strong>Black Diamond Braids & Weaves</strong>. Your appointment has been successfully scheduled.</p>
-          <p style="margin: 5px 0;"><strong>Service:</strong> ${booking.serviceName}</p>
-          <p style="margin: 5px 0;"><strong>Date & Time:</strong> ${booking.date}</p>
-          <p style="margin: 5px 0;"><strong>Location:</strong> 123 Example St, Marietta, GA 30067 (Private Home-Based Studio)</p>
-          ${booking.isTBD ? `<p style="color: #666; font-style: italic;">Note: Since you booked a custom style, we will contact you shortly to discuss details.</p>` : ''}
-          <p>The remaining balance will be due at the time of your appointment.</p>
-          <p>If you need to reschedule, contact us at <strong>(555) 010-0000</strong>.</p>
+          
+          <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; margin: 20px 0;">
+            <p style="margin: 5px 0;"><strong>Service:</strong> ${booking.serviceName}</p>
+            <p style="margin: 5px 0;"><strong>Date & Time:</strong> ${booking.date}</p>
+            <p style="margin: 5px 0;"><strong>Location:</strong> 123 Example St, Marietta, GA 30067 (Private Home-Based Studio)</p>
+          </div>
+
+          ${booking.isTBD ? `
+            <p style="color: #666; font-style: italic;">Note: Since you booked a custom style, we will contact you shortly to discuss the specific details and determine the final price.</p>
+          ` : `
+            <p>Your deposit has been received. The remaining balance will be due at the time of your appointment.</p>
+          `}
+
+          <p>If you need to reschedule or have any questions, please contact us at <strong>(555) 010-0000</strong>.</p>
+          
           <hr style="border: 0; border-top: 1px solid #eee; margin: 30px 0;" />
           <p style="font-size: 12px; color: #999; text-align: center;">
             Black Diamond Braids & Weaves<br />
@@ -103,10 +156,149 @@ async function sendConfirmationEmail(booking: {
         </div>
       `
     });
-    console.log('[Email] Confirmation sent to', booking.customerEmail);
+    console.log(`[Email] Success! Confirmation email sent to ${booking.customerEmail}`);
   } catch (error) {
-    console.error('[Email] Failed to send:', error);
+    console.error(`[Email] Failed to send to ${booking.customerEmail}:`, error);
   }
+}
+
+// Auth Routes
+app.post("/api/auth/magic-link", async (req, res) => {
+  const { email } = req.body;
+  if (!email) return res.status(400).json({ error: "Email required" });
+  if (!resend) return res.status(500).json({ error: "Email service not configured. Please set RESEND_API_KEY." });
+
+  const token = crypto.randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15 mins
+
+  db.prepare("INSERT INTO magic_links (email, token, expires_at) VALUES (?, ?, ?)").run(email, token, expiresAt);
+
+  const magicLink = `${process.env.APP_URL}/auth/verify?token=${token}`;
+
+  try {
+    await resend.emails.send({
+      from: 'Black Diamond Braids <onboarding@resend.dev>',
+      to: email,
+      subject: "Your Login Link - Black Diamond Braids",
+      html: `
+        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+          <h2 style="color: #ff0090; text-align: center;">Login to Black Diamond Braids</h2>
+          <p>Click the button below to log in to your account. This link will expire in 15 minutes.</p>
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${magicLink}" style="background-color: #ff0090; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold;">Log In Now</a>
+          </div>
+          <p style="font-size: 12px; color: #666;">If you didn't request this, you can safely ignore this email.</p>
+        </div>
+      `,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    console.error("Magic link error:", err);
+    res.status(500).json({ error: "Failed to send email" });
+  }
+});
+
+app.get("/api/auth/verify-magic-link", (req, res) => {
+  const { token } = req.query;
+  if (!token) return res.status(400).json({ error: "Token required" });
+
+  const link = db.prepare("SELECT * FROM magic_links WHERE token = ? AND expires_at > CURRENT_TIMESTAMP").get(token) as any;
+  if (!link) return res.status(400).json({ error: "Invalid or expired token" });
+
+  db.prepare("DELETE FROM magic_links WHERE id = ?").run(link.id);
+
+  let user = db.prepare("SELECT * FROM users WHERE email = ?").get(link.email) as any;
+  if (!user) {
+    const result = db.prepare("INSERT INTO users (email) VALUES (?)").run(link.email);
+    user = { id: result.lastInsertRowid, email: link.email };
+  }
+
+  const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
+  res.cookie("auth_token", authToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 7 * 24 * 60 * 60 * 1000 });
+  res.redirect("/");
+});
+
+app.post("/api/auth/google", async (req, res) => {
+  const { credential } = req.body;
+  if (!googleClient) return res.status(500).json({ error: "Google Auth not configured. Please set VITE_GOOGLE_CLIENT_ID." });
+  try {
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: process.env.VITE_GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    if (!payload) throw new Error("No payload");
+
+    const { email, name, sub: googleId } = payload;
+
+    let user = db.prepare("SELECT * FROM users WHERE google_id = ? OR email = ?").get(googleId, email) as any;
+    if (!user) {
+      const result = db.prepare("INSERT INTO users (email, name, google_id) VALUES (?, ?, ?)").run(email, name, googleId);
+      user = { id: result.lastInsertRowid, email, name };
+    } else if (!user.google_id) {
+      db.prepare("UPDATE users SET google_id = ?, name = ? WHERE id = ?").run(googleId, name, user.id);
+    }
+
+    const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
+    res.cookie("auth_token", authToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 7 * 24 * 60 * 60 * 1000 });
+    res.json({ success: true, user: { id: user.id, email: user.email, name: user.name } });
+  } catch (err) {
+    console.error("Google auth error:", err);
+    res.status(400).json({ error: "Invalid Google token" });
+  }
+});
+
+app.get("/api/auth/me", authenticate, (req: any, res) => {
+  const user = db.prepare("SELECT id, email, name FROM users WHERE id = ?").get(req.user.id);
+  res.json(user);
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  res.clearCookie("auth_token");
+  res.json({ success: true });
+});
+
+// User Booking Routes
+app.get("/api/my-bookings", authenticate, (req: any, res) => {
+  const bookings = db.prepare(`
+    SELECT b.*, s.name as service_name, s.price as service_price 
+    FROM bookings b 
+    JOIN services s ON b.service_id = s.id 
+    WHERE b.user_id = ? 
+    ORDER BY b.booking_date DESC
+  `).all(req.user.id);
+  res.json(bookings);
+});
+
+app.post("/api/bookings/cancel", authenticate, (req: any, res) => {
+  const { bookingId } = req.body;
+  const booking = db.prepare("SELECT * FROM bookings WHERE id = ? AND user_id = ?").get(bookingId, req.user.id) as any;
+  if (!booking) return res.status(404).json({ error: "Booking not found" });
+
+  db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?").run(bookingId);
+  res.json({ success: true });
+});
+
+// Helper for availability check
+function isSlotAvailable(dateStr: string, durationMins: number) {
+  const requestedStart = new Date(dateStr).getTime();
+  const requestedEnd = requestedStart + durationMins * 60 * 1000;
+
+  const overlaps = db.prepare(`
+    SELECT * FROM bookings 
+    WHERE status != 'cancelled' 
+    AND (
+      (datetime(booking_date) < datetime(?, 'unixepoch') AND datetime(booking_date, '+' || duration || ' minutes') > datetime(?, 'unixepoch'))
+      OR (datetime(booking_date) < datetime(?, 'unixepoch') AND datetime(booking_date, '+' || duration || ' minutes') > datetime(?, 'unixepoch'))
+      OR (datetime(booking_date) >= datetime(?, 'unixepoch') AND datetime(booking_date) < datetime(?, 'unixepoch'))
+    )
+  `).all(
+    requestedStart / 1000, requestedStart / 1000,
+    requestedEnd / 1000, requestedEnd / 1000,
+    requestedStart / 1000, requestedEnd / 1000
+  );
+
+  return overlaps.length === 0;
 }
 
 // API Routes
@@ -115,24 +307,56 @@ app.get("/api/services", (req, res) => {
   res.json(services);
 });
 
+app.get("/api/test-email", async (req, res) => {
+  console.log("[Test Email] Endpoint hit!");
+  const testEmail = req.query.email as string || process.env.EMAIL_USER;
+  if (!resend) {
+    return res.status(500).json({ error: "Resend not configured. Please set RESEND_API_KEY." });
+  }
+  if (!testEmail) {
+    return res.status(400).json({ error: "No email provided and EMAIL_USER not set" });
+  }
+
+  console.log(`Attempting to send test email to ${testEmail}...`);
+  try {
+    await resend.emails.send({
+      from: 'Black Diamond Braids Test <onboarding@resend.dev>',
+      to: testEmail,
+      subject: "Test Email - Black Diamond Braids",
+      html: "<b>This is a test email to verify your configuration is working!</b>",
+    });
+    console.log("Test email sent successfully!");
+    res.json({ success: true, message: `Test email sent to ${testEmail}` });
+  } catch (error: any) {
+    console.error("Test email failed:", error);
+    res.status(500).json({ 
+      success: false, 
+      error: error.message,
+      details: "Check your Render logs for the full error stack."
+    });
+  }
+});
+
+app.get("/api/booked-slots", (req, res) => {
+  const bookings = db.prepare("SELECT booking_date, duration FROM bookings WHERE status != 'cancelled'").all() as any[];
+  res.json(bookings);
+});
 
 app.post("/api/create-checkout-session", async (req, res) => {
   if (!stripe) {
     return res.status(500).json({ error: "Stripe not configured" });
   }
 
-  const { serviceId, customerName, customerEmail, date } = req.body;
-
-  // Check for double booking
-  const existingBooking = db.prepare("SELECT * FROM bookings WHERE booking_date = ? AND status = 'confirmed'").get(date);
-  if (existingBooking) {
-    return res.status(400).json({ error: "This time slot is already booked. Please choose another time." });
-  }
+  const { serviceId, customerName, customerEmail, date, userId } = req.body;
 
   const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
-
   if (!service) {
     return res.status(404).json({ error: "Service not found" });
+  }
+
+  // Double check availability on backend
+  if (!isSlotAvailable(date, service.duration)) {
+    return res.status(400).json({ error: "This slot is no longer available. Please choose another time." });
   }
 
   // Deposit is 20% of the price
@@ -140,19 +364,30 @@ app.post("/api/create-checkout-session", async (req, res) => {
 
   if (depositAmount === 0) {
     // No deposit needed for TBD services
-    db.prepare("INSERT INTO bookings (service_id, customer_name, customer_email, booking_date, status) VALUES (?, ?, ?, ?, ?)")
-      .run(serviceId, customerName, customerEmail, date, 'confirmed');
-    
-    // Send confirmation email
-    sendConfirmationEmail({
-      customerName,
-      customerEmail,
-      serviceName: service.name,
-      date,
-      isTBD: true
-    });
+    try {
+      const checkAndInsert = db.transaction(() => {
+        if (!isSlotAvailable(date, service.duration)) {
+          throw new Error("Slot already taken");
+        }
+        db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, booking_date, duration, status) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(serviceId, userId || null, customerName, customerEmail, date, service.duration, 'confirmed');
+      });
+      
+      checkAndInsert();
 
-    return res.json({ success: true, url: `${process.env.APP_URL}/?direct=true` });
+      // Send confirmation email
+      sendConfirmationEmail({
+        customerName,
+        customerEmail,
+        serviceName: service.name,
+        date,
+        isTBD: true
+      });
+
+      return res.json({ success: true, url: `${process.env.APP_URL}/?direct=true` });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
   }
 
   try {
@@ -180,6 +415,7 @@ app.post("/api/create-checkout-session", async (req, res) => {
         customerName,
         customerEmail,
         date,
+        userId: userId || null
       },
     });
 
@@ -196,29 +432,40 @@ app.get("/api/booking-confirm", async (req, res) => {
   try {
     const session = await stripe.checkout.sessions.retrieve(session_id as string);
     if (session.payment_status === "paid") {
-      const { serviceId, customerName, customerEmail, date } = session.metadata!;
+      const { serviceId, customerName, customerEmail, date, userId } = session.metadata!;
       
       // Final double booking check before confirming
-      const alreadyBooked = db.prepare("SELECT * FROM bookings WHERE booking_date = ? AND status = 'confirmed'").get(date);
-      if (alreadyBooked) {
-        return res.status(400).json({ success: false, message: "This slot was just booked by someone else. Please contact us for a refund or reschedule." });
-      }
-
+      const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
+      
       // Check if already booked to prevent duplicates from page refreshes
       const existing = db.prepare("SELECT * FROM bookings WHERE payment_intent_id = ?").get(session.payment_intent);
+      
       if (!existing) {
-        db.prepare("INSERT INTO bookings (service_id, customer_name, customer_email, booking_date, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?)")
-          .run(serviceId, customerName, customerEmail, date, session.payment_intent as string, 'confirmed');
-        
-        // Send confirmation email
-        const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
-        sendConfirmationEmail({
-          customerName,
-          customerEmail,
-          serviceName: service.name,
-          date,
-          isTBD: false
-        });
+        try {
+          const checkAndInsert = db.transaction(() => {
+            if (!isSlotAvailable(date, service.duration)) {
+              throw new Error("Slot already taken");
+            }
+            db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, booking_date, duration, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+              .run(serviceId, userId === "null" ? null : userId, customerName, customerEmail, date, service.duration, session.payment_intent as string, 'confirmed');
+          });
+          
+          checkAndInsert();
+
+          // Send confirmation email
+          sendConfirmationEmail({
+            customerName,
+            customerEmail,
+            serviceName: service.name,
+            date,
+            isTBD: false
+          });
+        } catch (err: any) {
+          if (err.message === "Slot already taken") {
+            return res.status(400).json({ success: false, message: "This slot was just booked by someone else. Please contact us for a refund or reschedule." });
+          }
+          throw err;
+        }
       }
       
       res.json({ success: true, booking: { serviceId, date, customerName } });
