@@ -234,9 +234,18 @@ export default function App() {
     
     setIsBookingLoading(true);
     try {
-      const bookingDateTime = selectedTime && bookingDate 
-        ? `${format(bookingDate, 'PPP')} at ${selectedTime}`
-        : format(bookingDate!, 'PPP p');
+      const bookingDateTime = selectedTime && bookingDate
+  ? (() => {
+      const [time, period] = selectedTime.split(' ');
+      const [hours, minutes] = time.split(':');
+      let h = parseInt(hours);
+      if (period === 'PM' && h !== 12) h += 12;
+      if (period === 'AM' && h === 12) h = 0;
+      const d = new Date(bookingDate);
+      d.setHours(h, parseInt(minutes), 0, 0);
+      return d.toISOString();
+    })()
+  : bookingDate!.toISOString();
 
       const response = await fetch('/api/create-checkout-session', {
         method: 'POST',
