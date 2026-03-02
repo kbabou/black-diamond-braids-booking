@@ -454,6 +454,42 @@ const getSlotMs = (day: Date, timeLabel: string) => {
                 AI Style Guide
               </button>
             </div>
+{user ? (
+  <button
+    onClick={() => {
+      setIsMenuOpen(false);
+      setIsDashboardOpen(true);
+    }}
+    className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+  >
+    <User size={24} />
+    My Account
+  </button>
+) : (
+  <button
+    onClick={() => {
+      setIsMenuOpen(false);
+      setIsAuthModalOpen(true);
+    }}
+    className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+  >
+    <User size={24} />
+    Log In
+  </button>
+)}
+
+{user && (
+  <button
+    onClick={() => {
+      setIsMenuOpen(false);
+      handleLogout();
+    }}
+    className="flex items-center gap-3 text-2xl font-medium text-white/70 hover:text-red-400 transition-colors"
+  >
+    <LogOut size={24} />
+    Log Out
+  </button>
+)}
 
             <div className="mt-auto pt-12">
               <button 
