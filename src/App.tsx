@@ -104,6 +104,15 @@ export default function App() {
     if (user) fetchMyBookings();
   }, [user]);
 
+useEffect(() => {
+  if (isBookingModalOpen) fetchBookedSlots();
+}, [isBookingModalOpen]);
+
+useEffect(() => {
+  if (bookingDate) fetchBookedSlots();
+}, [bookingDate]);
+
+
   // Check for success URL parameters
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -293,6 +302,20 @@ export default function App() {
     '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM',
     '08:00 PM', '09:00 PM'
   ];
+
+const getSlotMs = (day: Date, timeLabel: string) => {
+  const [t, period] = timeLabel.split(' ');
+  const [hh, mm] = t.split(':');
+  let h = parseInt(hh, 10);
+  const m = parseInt(mm, 10);
+
+  if (period === 'PM' && h !== 12) h += 12;
+  if (period === 'AM' && h === 12) h = 0;
+
+  const d = new Date(day);
+  d.setHours(h, m, 0, 0);
+  return d.getTime();
+};
 
   return (
     <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">
@@ -661,17 +684,15 @@ export default function App() {
                             <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                               {timeSlots.map(time => {
-                                // Check for duration-based overlap
-                                const slotStart = new Date(`${format(bookingDate, 'yyyy-MM-dd')} ${time.replace(' AM', ':00 AM').replace(' PM', ':00 PM')}`).getTime();
-                                const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
-                                
-                                const isBooked = bookedSlots.some(bs => {
-                                  const bsStart = new Date(bs.booking_date).getTime();
-                                  const bsEnd = bsStart + bs.duration * 60 * 1000;
-                                  return (
-                                    (slotStart < bsEnd && slotEnd > bsStart)
-                                  );
-                                });
+                              
+ const slotStart = getSlotMs(bookingDate, time);
+const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
+
+const isBooked = bookedSlots.some((bs) => {
+  const bsStart = new Date(bs.booking_date).getTime();
+  const bsEnd = bsStart + bs.duration * 60 * 1000;
+  return slotStart < bsEnd && slotEnd > bsStart; // overlap blocks the whole duration
+});
 
                                 return (
                                   <button
