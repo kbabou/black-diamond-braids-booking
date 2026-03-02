@@ -72,3 +72,7 @@
   border-radius: 12px !important;
   color: white !important;
 }
+
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
