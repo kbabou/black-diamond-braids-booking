@@ -322,8 +322,21 @@ const getSlotMs = (day: Date, timeLabel: string) => {
       {/* Navigation */}
       <nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-20 items-center">
-            <button 
+          <div className="flex justify-center w-full">
+  <div className="w-full max-w-sm sm:max-w-none">
+    <DatePicker
+      selected={bookingDate}
+      onChange={(date) => {
+        setBookingDate(date);
+        setSelectedTime(null);
+      }}
+      inline
+      minDate={new Date()}
+      dateFormat="MMMM d, yyyy"
+    />
+  </div>
+</div>
+<button 
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
               className="flex items-center gap-2 cursor-pointer group"
             >
