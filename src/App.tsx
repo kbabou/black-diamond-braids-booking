@@ -193,6 +193,7 @@ export default function App() {
     setMyBookings([]);
     setIsDashboardOpen(false);
   };
+  const [showConfirmBooking, setShowConfirmBooking] = useState(false);
 
   const cancelBooking = async (id: number) => {
     if (!confirm("Are you sure you want to cancel this appointment?")) return;
@@ -211,7 +212,7 @@ export default function App() {
 
   // Body scroll lock
   useEffect(() => {
-    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen) {
+    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen || showConfirmBooking) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -219,7 +220,7 @@ export default function App() {
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal]);
+  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal, isAuthModalOpen, isDashboardOpen, showConfirmBooking]);
 
   useEffect(() => {
     fetch('/api/services')
@@ -760,20 +761,20 @@ export default function App() {
                         </div>
                       </div>
 
-                      <button 
-                        onClick={handleBooking}
-                        disabled={isBookingLoading}
-                        className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                      >
-                        {isBookingLoading ? (
-                          <>
-                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                            Processing...
-                          </>
-                        ) : (
-                          selectedService?.price === 0 ? 'Request Consultation & Book' : 'Pay Deposit & Book'
-                        )}
-                      </button>
+                     <button 
+  onClick={() => setShowConfirmBooking(true)}
+  disabled={isBookingLoading}
+  className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+>
+  {isBookingLoading ? (
+    <>
+      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+      Processing...
+    </>
+  ) : (
+    selectedService?.price === 0 ? 'Request Consultation & Book' : 'Pay Deposit & Book'
+  )}
+</button>
                     </div>
                   )}
                 </div>
@@ -1272,6 +1273,69 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+
+{/* Confirm Booking Modal */}
+<AnimatePresence>
+  {showConfirmBooking && (
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={() => setShowConfirmBooking(false)}
+        className="absolute inset-0 bg-black/80 backdrop-blur-md"
+      />
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 10 }}
+        className="relative w-full max-w-md bg-[#151515] rounded-[32px] p-8 border border-white/10"
+      >
+        <h3 className="text-xl font-bold mb-2">Confirm your booking</h3>
+        <p className="text-white/60 text-sm mb-6">
+          Please double-check everything before we take you to payment.
+        </p>
+
+        <div className="p-4 rounded-2xl bg-black/40 border border-white/5 space-y-2 text-sm">
+          <div className="flex justify-between gap-4">
+            <span className="text-white/50">Service</span>
+            <span className="font-semibold text-right">{selectedService?.name}</span>
+          </div>
+          <div className="flex justify-between gap-4">
+            <span className="text-white/50">Date & Time</span>
+            <span className="font-semibold text-right">
+              {bookingDate && selectedTime ? `${format(bookingDate, 'MMM d, yyyy')} • ${selectedTime}` : ''}
+            </span>
+          </div>
+          <div className="flex justify-between gap-4">
+            <span className="text-white/50">Email</span>
+            <span className="font-semibold text-right">{customerEmail}</span>
+          </div>
+        </div>
+
+        <div className="mt-6 flex gap-3">
+          <button
+            onClick={() => setShowConfirmBooking(false)}
+            className="flex-1 py-3 rounded-2xl border border-white/10 hover:bg-white/5 transition-all font-bold"
+          >
+            Go Back
+          </button>
+
+          <button
+            onClick={async () => {
+              setShowConfirmBooking(false);
+              await handleBooking();
+            }}
+            className="flex-1 py-3 rounded-2xl bg-[#ff0090] hover:bg-[#ff33a3] transition-all font-bold"
+          >
+            Confirm
+          </button>
+        </div>
+      </motion.div>
+    </div>
+  )}
+</AnimatePresence>
+
 
       {/* Success Modal */}
       <AnimatePresence>
