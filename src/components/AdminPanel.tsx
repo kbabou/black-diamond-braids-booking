@@ -31,6 +31,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [services, setServices] = useState<any[]>([]);
   const [gallery, setGallery] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
+  const [localBusinessHours, setLocalBusinessHours] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editingService, setEditingService] = useState<any>(null);
@@ -56,7 +57,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       if (bRes.ok) setBookings(await bRes.json());
       if (sRes.ok) setServices(await sRes.json());
       if (gRes.ok) setGallery(await gRes.json());
-      if (stRes.ok) setSettings(await stRes.json());
+      if (stRes.ok) {
+        const data = await stRes.json();
+        setSettings(data);
+        if (data.business_hours) {
+          setLocalBusinessHours(data.business_hours);
+        }
+      }
     } catch (err) {
       console.error("Failed to fetch admin data", err);
     } finally {
@@ -99,7 +106,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       const res = await fetch(`/api/admin/services/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...service, price: service.price * 100 })
+        body: JSON.stringify({ ...service, price: Math.round(service.price * 100) })
       });
       if (res.ok) {
         setEditingService(null);
@@ -341,7 +348,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 className="bg-black border border-white/10 rounded-xl px-4 py-2 text-sm text-white"
                               />
                               <input 
-                                value={editingService.price / 100}
+                                value={editingService.price}
                                 onChange={e => setEditingService({...editingService, price: Number(e.target.value)})}
                                 className="bg-black border border-white/10 rounded-xl px-4 py-2 text-sm text-white"
                               />
@@ -369,7 +376,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                             </div>
                             <div className="flex gap-2">
                               <button 
-                                onClick={() => setEditingService(service)}
+                                onClick={() => setEditingService({ ...service, price: service.price / 100 })}
                                 className="p-2 rounded-xl hover:bg-white/5 text-white/40 hover:text-white transition-all"
                               >
                                 <Edit2 size={16} />
@@ -487,19 +494,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                     </AnimatePresence>
                   </div>
                   <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">
-                    <h4 className="text-lg font-bold mb-6 flex items-center gap-2">
-                      <Clock size={20} className="text-[#ff0090]" />
-                      Business Hours
-                    </h4>
+                    <div className="flex items-center justify-between mb-6">
+                      <h4 className="text-lg font-bold flex items-center gap-2">
+                        <Clock size={20} className="text-[#ff0090]" />
+                        Business Hours
+                      </h4>
+                      <button 
+                        onClick={() => handleUpdateSettings('business_hours', localBusinessHours)}
+                        disabled={isSaving}
+                        className="px-6 py-2 rounded-xl bg-[#ff0090] text-white text-xs font-bold hover:bg-[#ff1a9b] transition-all disabled:opacity-50 flex items-center gap-2"
+                      >
+                        {isSaving ? <Clock size={14} className="animate-spin" /> : <Save size={14} />}
+                        Save Hours
+                      </button>
+                    </div>
                     <div className="space-y-6">
                       {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((dayName, idx) => {
-                        const dayData = settings.business_hours?.[idx] || { start: "09:00", end: "20:00", active: true };
+                        const dayData = localBusinessHours?.[idx] || { start: "09:00", end: "20:00", active: true };
                         return (
                           <div key={dayName} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-black/40 border border-white/5">
                             <div className="flex items-center gap-4">
                               <button
-                                onClick={() => handleUpdateSettings('business_hours', { 
-                                  ...settings.business_hours, 
+                                onClick={() => setLocalBusinessHours({ 
+                                  ...localBusinessHours, 
                                   [idx]: { ...dayData, active: !dayData.active } 
                                 })}
                                 className={cn(
@@ -520,8 +537,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 <input 
                                   type="time"
                                   value={dayData.start}
-                                  onChange={e => handleUpdateSettings('business_hours', { 
-                                    ...settings.business_hours, 
+                                  onChange={e => setLocalBusinessHours({ 
+                                    ...localBusinessHours, 
                                     [idx]: { ...dayData, start: e.target.value } 
                                   })}
                                   className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
@@ -530,8 +547,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 <input 
                                   type="time"
                                   value={dayData.end}
-                                  onChange={e => handleUpdateSettings('business_hours', { 
-                                    ...settings.business_hours, 
+                                  onChange={e => setLocalBusinessHours({ 
+                                    ...localBusinessHours, 
                                     [idx]: { ...dayData, end: e.target.value } 
                                   })}
                                   className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"

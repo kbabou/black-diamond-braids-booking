@@ -278,7 +278,12 @@ app.get("/api/auth/verify-magic-link", (req, res) => {
   }
 
   const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
-  res.cookie("auth_token", authToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 7 * 24 * 60 * 60 * 1000 });
+  res.cookie("auth_token", authToken, { 
+    httpOnly: true, 
+    secure: process.env.NODE_ENV === "production", 
+    sameSite: "none", 
+    maxAge: 7 * 24 * 60 * 60 * 1000 
+  });
   res.redirect("/");
 });
 
@@ -304,7 +309,12 @@ app.post("/api/auth/google", async (req, res) => {
     }
 
     const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
-    res.cookie("auth_token", authToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 7 * 24 * 60 * 60 * 1000 });
+    res.cookie("auth_token", authToken, { 
+      httpOnly: true, 
+      secure: process.env.NODE_ENV === "production", 
+      sameSite: "none", 
+      maxAge: 7 * 24 * 60 * 60 * 1000 
+    });
     
     const isAdmin = user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
     res.json({ success: true, user: { id: user.id, email: user.email, name: user.name, isAdmin } });
