@@ -32,6 +32,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [gallery, setGallery] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
   const [isLoading, setIsLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [editingService, setEditingService] = useState<any>(null);
   const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
@@ -153,15 +154,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   };
 
   const handleUpdateSettings = async (key: string, value: any) => {
+    setIsSaving(true);
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key, value })
       });
-      if (res.ok) fetchData();
+      if (res.ok) {
+        fetchData();
+        setTimeout(() => setIsSaving(false), 2000);
+      } else {
+        setIsSaving(false);
+      }
     } catch (err) {
       alert("Failed to update settings");
+      setIsSaving(false);
     }
   };
 
@@ -231,7 +239,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
               {isLoading && <div className="w-5 h-5 border-2 border-[#ff0090] border-t-transparent rounded-full animate-spin" />}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-8 scrollbar-hide">
+            <div className="flex-1 overflow-y-auto p-8">
               {activeTab === 'bookings' && (
                 <div className="space-y-4">
                   {bookings.map(booking => (
@@ -409,6 +417,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       onChange={e => setNewGalleryItem({...newGalleryItem, image_url: e.target.value})}
                       className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] mb-4"
                     />
+                    
+                    {newGalleryItem.image_url && (
+                      <div className="mb-4">
+                        <p className="text-[10px] text-white/40 uppercase tracking-widest mb-2">Preview</p>
+                        <div className="aspect-video w-full max-w-xs rounded-xl overflow-hidden border border-white/10 bg-black">
+                          <img 
+                            src={newGalleryItem.image_url} 
+                            alt="Preview" 
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = 'https://placehold.co/600x400/000000/FFFFFF?text=Invalid+Image+URL';
+                            }}
+                          />
+                        </div>
+                        <p className="text-[10px] text-[#ff0090] mt-2 italic">
+                          Tip: Use direct links from sites like Imgur or Postimages (ends in .jpg or .png)
+                        </p>
+                      </div>
+                    )}
+
                     <button 
                       onClick={handleAddGalleryItem}
                       className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] transition-all"
@@ -438,6 +466,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
 
               {activeTab === 'settings' && (
                 <div className="space-y-8">
+                  <div className="flex justify-between items-center mb-4">
+                    <p className="text-xs text-white/40">Manage your business configuration</p>
+                    <AnimatePresence>
+                      {isSaving && (
+                        <motion.div 
+                          initial={{ opacity: 0, x: 20 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: 20 }}
+                          className="flex items-center gap-2 text-emerald-500 text-xs font-bold"
+                        >
+                          <Check size={14} />
+                          Changes Saved
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                   <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">
                     <h4 className="text-lg font-bold mb-6 flex items-center gap-2">
                       <Clock size={20} className="text-[#ff0090]" />
