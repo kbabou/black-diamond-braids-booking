@@ -155,7 +155,7 @@ const authenticate = (req: any, res: any, next: any) => {
 
 const authenticateAdmin = (req: any, res: any, next: any) => {
   authenticate(req, res, () => {
-    if (req.user.email !== ADMIN_EMAIL) {
+    if (req.user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
       return res.status(403).json({ error: "Forbidden: Admin access required" });
     }
     next();
@@ -309,7 +309,10 @@ app.post("/api/auth/google", async (req, res) => {
 });
 
 app.get("/api/auth/me", authenticate, (req: any, res) => {
-  const user = db.prepare("SELECT id, email, name FROM users WHERE id = ?").get(req.user.id);
+  const user = db.prepare("SELECT id, email, name FROM users WHERE id = ?").get(req.user.id) as any;
+  if (user) {
+    user.isAdmin = user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  }
   res.json(user);
 });
 

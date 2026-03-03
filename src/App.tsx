@@ -20,7 +20,8 @@ import {
   LogOut,
   Mail,
   ArrowRight,
-  ArrowLeft
+  ArrowLeft,
+  Settings
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -1233,14 +1234,15 @@ export default function App() {
                   <div>
                     <h3 className="text-xl font-bold text-white">{user?.name || user?.email}</h3>
                     <p className="text-xs text-white/40">Manage your appointments</p>
-                    {user?.email === 'owner@example.com' && (
+                    {user?.isAdmin && (
                       <button 
                         onClick={() => {
                           setIsDashboardOpen(false);
                           setIsAdminOpen(true);
                         }}
-                        className="mt-2 text-[#ff0090] text-[10px] font-bold uppercase tracking-widest hover:underline"
+                        className="mt-2 text-[#ff0090] text-[10px] font-bold uppercase tracking-widest hover:underline flex items-center gap-1"
                       >
+                        <Settings size={10} />
                         Admin Dashboard
                       </button>
                     )}
