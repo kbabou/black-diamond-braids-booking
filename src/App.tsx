@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { AdminPanel } from './components/AdminPanel';
+import { cn } from './lib/utils';
 import { 
   Calendar, 
   Clock, 
@@ -17,19 +19,14 @@ import {
   User,
   LogOut,
   Mail,
-  ArrowRight
+  ArrowRight,
+  ArrowLeft
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import { format } from 'date-fns';
 import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
 
 interface Service {
   id: number;
@@ -58,8 +55,11 @@ export default function App() {
   const [user, setUser] = useState<any>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [myBookings, setMyBookings] = useState<any[]>([]);
   const [bookedSlots, setBookedSlots] = useState<any[]>([]);
+  const [gallery, setGallery] = useState<any[]>([]);
+  const [settings, setSettings] = useState<any>({});
   const [authEmail, setAuthEmail] = useState('');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
@@ -95,23 +95,34 @@ export default function App() {
     } catch (err) {}
   };
 
+  const fetchServices = async () => {
+    try {
+      const res = await fetch('/api/services');
+      if (res.ok) setServices(await res.json());
+    } catch (err) {}
+  };
+
+  const fetchGallery = async () => {
+    const res = await fetch('/api/gallery');
+    if (res.ok) setGallery(await res.json());
+  };
+
+  const fetchSettings = async () => {
+    const res = await fetch('/api/settings');
+    if (res.ok) setSettings(await res.json());
+  };
+
   useEffect(() => {
     fetchUser();
     fetchBookedSlots();
+    fetchServices();
+    fetchGallery();
+    fetchSettings();
   }, []);
 
   useEffect(() => {
     if (user) fetchMyBookings();
   }, [user]);
-
-useEffect(() => {
-  if (isBookingModalOpen) fetchBookedSlots();
-}, [isBookingModalOpen]);
-
-useEffect(() => {
-  if (bookingDate) fetchBookedSlots();
-}, [bookingDate]);
-
 
   // Check for success URL parameters
   useEffect(() => {
@@ -187,7 +198,8 @@ useEffect(() => {
       if (res.ok) {
         setAuthMessage('Magic link sent! Check your email.');
       } else {
-        setAuthMessage('Failed to send magic link.');
+        const data = await res.json();
+        setAuthMessage(data.error || 'Failed to send magic link.');
       }
     } catch (err) {
       setAuthMessage('Error connecting to server.');
@@ -202,7 +214,6 @@ useEffect(() => {
     setMyBookings([]);
     setIsDashboardOpen(false);
   };
-  const [showConfirmBooking, setShowConfirmBooking] = useState(false);
 
   const cancelBooking = async (id: number) => {
     if (!confirm("Are you sure you want to cancel this appointment?")) return;
@@ -221,7 +232,7 @@ useEffect(() => {
 
   // Body scroll lock
   useEffect(() => {
-    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen || showConfirmBooking) {
+    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -229,7 +240,7 @@ useEffect(() => {
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal, isAuthModalOpen, isDashboardOpen, showConfirmBooking]);
+  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal]);
 
   useEffect(() => {
     fetch('/api/services')
@@ -240,22 +251,20 @@ useEffect(() => {
   const [isBookingLoading, setIsBookingLoading] = useState(false);
 
   const handleBooking = async () => {
-    if (!selectedService || !bookingDate || !customerName || !customerEmail) return;
+    if (!selectedService || !bookingDate || !customerName || !customerEmail || !selectedTime) return;
     
     setIsBookingLoading(true);
     try {
-      const bookingDateTime = selectedTime && bookingDate
-  ? (() => {
+      // Create a clean ISO string for the backend
       const [time, period] = selectedTime.split(' ');
       const [hours, minutes] = time.split(':');
       let h = parseInt(hours);
-      if (period === 'PM' && h !== 12) h += 12;
+      if (period === 'PM' && h < 12) h += 12;
       if (period === 'AM' && h === 12) h = 0;
-      const d = new Date(bookingDate);
-      d.setHours(h, parseInt(minutes), 0, 0);
-      return d.toISOString();
-    })()
-  : bookingDate!.toISOString();
+      
+      const dateObj = new Date(bookingDate);
+      dateObj.setHours(h, parseInt(minutes), 0, 0);
+      const isoDate = dateObj.toISOString();
 
       const response = await fetch('/api/create-checkout-session', {
         method: 'POST',
@@ -264,7 +273,7 @@ useEffect(() => {
           serviceId: selectedService.id,
           customerName,
           customerEmail,
-          date: bookingDateTime,
+          date: isoDate,
           userId: user?.id || null
         }),
       });
@@ -303,199 +312,169 @@ useEffect(() => {
     '08:00 PM', '09:00 PM'
   ];
 
-const getSlotMs = (day: Date, timeLabel: string) => {
-  const [t, period] = timeLabel.split(' ');
-  const [hh, mm] = t.split(':');
-  let h = parseInt(hh, 10);
-  const m = parseInt(mm, 10);
-
-  if (period === 'PM' && h !== 12) h += 12;
-  if (period === 'AM' && h === 12) h = 0;
-
-  const d = new Date(day);
-  d.setHours(h, m, 0, 0);
-  return d.getTime();
-};
-
   return (
     <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">
       {/* Navigation */}
-<nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
-  <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-    <div className="flex justify-between h-20 items-center">
-      <button
-        onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-        className="flex items-center gap-2 cursor-pointer group"
-      >
-        <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
-          <Scissors className="text-white w-5 h-5" />
-        </div>
-        <span className="text-xl font-serif font-bold tracking-tight text-white">
-          Black Diamond
-        </span>
-      </button>
+      <nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between h-20 items-center">
+            <button 
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="flex items-center gap-2 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+            >
+              <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-all group-hover:bg-[#ff33a3] group-hover:scale-110">
+                <Scissors className="text-white w-5 h-5" />
+              </div>
+              <span className="text-xl font-serif font-bold tracking-tight text-white group-hover:text-[#ff0090] transition-colors">Black Diamond</span>
+            </button>
+            
+            <div className="hidden md:flex items-center gap-8">
+              <a href="#services" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Services</a>
+              <a href="#gallery" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Gallery</a>
+              <a href="#about" className="text-sm font-medium hover:text-[#ff0090] transition-colors">About</a>
+              <button 
+                onClick={() => setIsAiModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-sm font-semibold hover:bg-[#ff0090]/20 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+              >
+                <MessageSquare size={16} />
+                AI Style Guide
+              </button>
+              
+              {user ? (
+                <button 
+                  onClick={() => setIsDashboardOpen(true)}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+                >
+                  <User size={16} />
+                  My Account
+                </button>
+              ) : (
+                <button 
+                  onClick={() => setIsAuthModalOpen(true)}
+                  className="text-sm font-semibold hover:text-[#ff0090] hover:scale-[1.05] transition-all duration-300"
+                >
+                  Log In
+                </button>
+              )}
 
-      {/* Desktop nav */}
-      <div className="hidden md:flex items-center gap-8">
-        <a href="#services" className="text-sm font-medium hover:text-[#ff0090] transition-colors">
-          Services
-        </a>
-        <a href="#gallery" className="text-sm font-medium hover:text-[#ff0090] transition-colors">
-          Gallery
-        </a>
-        <a href="#about" className="text-sm font-medium hover:text-[#ff0090] transition-colors">
-          About
-        </a>
+              <button 
+                onClick={() => {
+                  setBookingStep(1);
+                  setIsBookingModalOpen(true);
+                }}
+                className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-lg hover:shadow-[#ff0090]/40"
+              >
+                Book Now
+              </button>
+            </div>
 
-        <button
-          onClick={() => setIsAiModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-sm font-semibold hover:bg-[#ff0090]/20 transition-all"
-        >
-          <MessageSquare size={16} />
-          AI Style Guide
-        </button>
-
-        {user ? (
-          <button
-            onClick={() => setIsDashboardOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:bg-white/5 transition-all"
-          >
-            <User size={16} />
-            My Account
-          </button>
-        ) : (
-          <button
-            onClick={() => setIsAuthModalOpen(true)}
-            className="text-sm font-semibold hover:text-[#ff0090] transition-colors"
-          >
-            Log In
-          </button>
-        )}
-
-        <button
-          onClick={() => {
-            setBookingStep(1);
-            setIsBookingModalOpen(true);
-          }}
-          className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff33a3] transition-all shadow-lg shadow-[#ff0090]/20"
-        >
-          Book Now
-        </button>
-      </div>
-
-      {/* Mobile menu button */}
-      <button className="md:hidden p-2 text-white" onClick={() => setIsMenuOpen(true)}>
-        <Menu size={24} />
-      </button>
-    </div>
-  </div>
-</nav>
-
-{/* Mobile Menu Overlay */}
-<AnimatePresence>
-  {isMenuOpen && (
-    <motion.div
-      initial={{ opacity: 0, x: "100%" }}
-      animate={{ opacity: 1, x: 0 }}
-      exit={{ opacity: 0, x: "100%" }}
-      transition={{ type: "spring", damping: 25, stiffness: 200 }}
-      className="fixed inset-0 z-[100] bg-[#0a0a0a] flex flex-col p-8 overflow-y-auto scrollbar-hide"
-    >
-      <div className="flex justify-between items-center mb-12">
-        <button
-          onClick={() => {
-            setIsMenuOpen(false);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }}
-          className="flex items-center gap-2"
-        >
-          <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center">
-            <Scissors className="text-white w-5 h-5" />
+            <button className="md:hidden p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90" onClick={() => setIsMenuOpen(true)}>
+              <Menu size={24} />
+            </button>
           </div>
-          <span className="text-xl font-serif font-bold text-white">Black Diamond</span>
-        </button>
+        </div>
+      </nav>
 
-        <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white">
-          <X size={24} />
-        </button>
-      </div>
+      {/* Mobile Menu Overlay - Moved to root level for better stacking */}
+      <AnimatePresence>
+        {isMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0, x: '100%' }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: '100%' }}
+            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+            className="fixed inset-0 z-[100] bg-[#0a0a0a] flex flex-col p-8 overflow-y-auto scrollbar-hide"
+          >
+            <div className="flex justify-between items-center mb-12">
+              <button 
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="flex items-center gap-2 group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+              >
+                <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center group-hover:bg-[#ff33a3] transition-colors">
+                  <Scissors className="text-white w-5 h-5" />
+                </div>
+                <span className="text-xl font-serif font-bold text-white group-hover:text-[#ff0090] transition-colors">Black Diamond</span>
+              </button>
+              <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90">
+                <X size={24} />
+              </button>
+            </div>
 
-     <div className="flex flex-col gap-8">
-  <a
-    href="#services"
-    onClick={() => setIsMenuOpen(false)}
-    className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-  >
-    Services
-  </a>
+            <div className="flex flex-col gap-8">
+              <a 
+                href="#services" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                Services
+              </a>
+              <a 
+                href="#gallery" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                Gallery
+              </a>
+              <a 
+                href="#about" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                About
+              </a>
+              <button 
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setIsAiModalOpen(true);
+                }}
+                className="flex items-center gap-3 text-2xl font-medium text-[#ff0090] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+              >
+                <MessageSquare size={24} />
+                AI Style Guide
+              </button>
+            </div>
 
-  <a
-    href="#gallery"
-    onClick={() => setIsMenuOpen(false)}
-    className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-  >
-    Gallery
-  </a>
-
-  <a
-    href="#about"
-    onClick={() => setIsMenuOpen(false)}
-    className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-  >
-    About
-  </a>
-
-  <button
-    onClick={() => {
-      setIsMenuOpen(false);
-      setIsAiModalOpen(true);
-    }}
-    className="flex items-center gap-3 text-2xl font-medium text-[#ff0090]"
-  >
-    <MessageSquare size={24} />
-    AI Style Guide
-  </button>
-
-  {/* ✅ Mobile Login / Account */}
-  {user ? (
-    <button
-      onClick={() => {
-        setIsMenuOpen(false);
-        setIsDashboardOpen(true);
-      }}
-      className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
-    >
-      <User size={24} />
-      My Account
-    </button>
-  ) : (
-    <button
-      onClick={() => {
-        setIsMenuOpen(false);
-        setIsAuthModalOpen(true);
-      }}
-      className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
-    >
-      <User size={24} />
-      Log In
-    </button>
-  )}
-</div>
-      <div className="mt-auto pt-12">
-        <button
-          onClick={() => {
-            setIsMenuOpen(false);
-            setBookingStep(1);
-            setIsBookingModalOpen(true);
-          }}
-          className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold shadow-xl shadow-[#ff0090]/20"
-        >
-          Book Now
-        </button>
-      </div>
-    </motion.div>
-  )}
-</AnimatePresence>
+            <div className="mt-auto pt-12 space-y-4">
+              {user ? (
+                <button 
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    setIsDashboardOpen(true);
+                  }}
+                  className="w-full py-5 rounded-2xl border border-white/10 text-white text-xl font-bold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-3"
+                >
+                  <User size={24} />
+                  My Account
+                </button>
+              ) : (
+                <button 
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    setIsAuthModalOpen(true);
+                  }}
+                  className="w-full py-5 rounded-2xl border border-white/10 text-white text-xl font-bold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-3"
+                >
+                  <LogOut size={24} className="rotate-180" />
+                  Log In / Sign Up
+                </button>
+              )}
+              <button 
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  setBookingStep(1);
+                  setIsBookingModalOpen(true);
+                }}
+                className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
+              >
+                Book Now
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Hero Section */}
       <section className="relative overflow-hidden pt-12 pb-20 lg:pt-32 lg:pb-40">
@@ -520,13 +499,13 @@ const getSlotMs = (day: Date, timeLabel: string) => {
               <div className="flex flex-col sm:flex-row justify-center lg:justify-start gap-4">
                 <button 
                   onClick={() => setIsBookingModalOpen(true)}
-                  className="px-8 py-4 rounded-full bg-[#ff0090] text-white font-semibold hover:bg-[#ff33a3] transition-all shadow-xl shadow-[#ff0090]/20"
+                  className="px-8 py-4 rounded-full bg-[#ff0090] text-white font-semibold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
                 >
                   Schedule Appointment
                 </button>
                 <button 
                   onClick={() => setIsAiModalOpen(true)}
-                  className="px-8 py-4 rounded-full border border-white/20 font-semibold hover:bg-white/5 transition-all"
+                  className="px-8 py-4 rounded-full border border-white/20 font-semibold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
                 >
                   Consult with AI
                 </button>
@@ -587,6 +566,7 @@ const getSlotMs = (day: Date, timeLabel: string) => {
               <motion.div 
                 key={service.id}
                 whileHover={{ y: -8 }}
+                role="button"
                 className="group p-8 rounded-[32px] bg-[#151515] border border-white/5 hover:border-[#ff0090]/20 transition-all cursor-pointer"
                 onClick={() => {
                   setSelectedService(service);
@@ -628,7 +608,8 @@ const getSlotMs = (day: Date, timeLabel: string) => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsBookingModalOpen(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              role="button"
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -665,7 +646,7 @@ const getSlotMs = (day: Date, timeLabel: string) => {
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                   <button 
                     onClick={() => setIsBookingModalOpen(false)}
-                    className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/5 rounded-full transition-colors text-white z-10"
+                    className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
                   </button>
@@ -682,10 +663,10 @@ const getSlotMs = (day: Date, timeLabel: string) => {
                               setBookingStep(2);
                             }}
                             className={cn(
-                              "w-full p-4 rounded-2xl border text-left transition-all",
+                              "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
                               selectedService?.id === s.id 
-                                ? "border-[#ff0090] bg-[#ff0090]/5" 
-                                : "border-white/10 hover:border-white/30 text-white"
+                                ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]" 
+                                : "border-white/10 hover:border-[#ff0090]/40 hover:bg-white/5 text-white"
                             )}
                           >
                             <div className="flex justify-between items-center">
@@ -703,7 +684,15 @@ const getSlotMs = (day: Date, timeLabel: string) => {
 
                   {bookingStep === 2 && (
                     <div className="space-y-6">
-                      <h4 className="text-xl font-bold text-white">Select Date & Time</h4>
+                      <div className="flex items-center gap-3">
+                        <button 
+                          onClick={() => setBookingStep(1)}
+                          className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
+                        >
+                          <ArrowLeft size={20} />
+                        </button>
+                        <h4 className="text-xl font-bold text-white">Select Date & Time</h4>
+                      </div>
                       <div className="flex flex-col gap-6">
                         <div className="flex justify-center scale-90 sm:scale-100 origin-top">
                           <DatePicker
@@ -723,15 +712,17 @@ const getSlotMs = (day: Date, timeLabel: string) => {
                             <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                               {timeSlots.map(time => {
-                              
- const slotStart = getSlotMs(bookingDate, time);
-const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
-
-const isBooked = bookedSlots.some((bs) => {
-  const bsStart = new Date(bs.booking_date).getTime();
-  const bsEnd = bsStart + bs.duration * 60 * 1000;
-  return slotStart < bsEnd && slotEnd > bsStart; // overlap blocks the whole duration
-});
+                                // Check for duration-based overlap
+                                const slotStart = new Date(`${format(bookingDate, 'yyyy-MM-dd')} ${time.replace(' AM', ':00 AM').replace(' PM', ':00 PM')}`).getTime();
+                                const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
+                                
+                                const isBooked = bookedSlots.some(bs => {
+                                  const bsStart = new Date(bs.booking_date).getTime();
+                                  const bsEnd = bsStart + bs.duration * 60 * 1000;
+                                  return (
+                                    (slotStart < bsEnd && slotEnd > bsStart)
+                                  );
+                                });
 
                                 return (
                                   <button
@@ -739,12 +730,12 @@ const isBooked = bookedSlots.some((bs) => {
                                     disabled={isBooked}
                                     onClick={() => setSelectedTime(time)}
                                     className={cn(
-                                      "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-200",
+                                      "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-300 hover:scale-[1.05] active:scale-[0.95]",
                                       selectedTime === time
                                         ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20 scale-105"
                                         : isBooked 
                                           ? "border-white/5 bg-white/5 text-white/10 cursor-not-allowed"
-                                          : "border-white/5 bg-white/5 text-white/60 hover:border-white/20 hover:bg-white/10"
+                                          : "border-white/5 bg-white/5 text-white/60 hover:border-[#ff0090]/40 hover:bg-white/10"
                                     )}
                                   >
                                     {time}
@@ -758,7 +749,7 @@ const isBooked = bookedSlots.some((bs) => {
                       <button 
                         disabled={!bookingDate || !selectedTime}
                         onClick={() => setBookingStep(3)}
-                        className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold disabled:opacity-50 mt-4"
+                        className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 mt-4 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
                       >
                         Continue
                       </button>
@@ -767,7 +758,15 @@ const isBooked = bookedSlots.some((bs) => {
 
                   {bookingStep === 3 && (
                     <div className="space-y-6">
-                      <h4 className="text-xl font-bold text-white">Your Details</h4>
+                      <div className="flex items-center gap-3">
+                        <button 
+                          onClick={() => setBookingStep(2)}
+                          className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
+                        >
+                          <ArrowLeft size={20} />
+                        </button>
+                        <h4 className="text-xl font-bold text-white">Your Details</h4>
+                      </div>
                       <div className="space-y-4">
                         <div>
                           <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Full Name</label>
@@ -821,20 +820,20 @@ const isBooked = bookedSlots.some((bs) => {
                         </div>
                       </div>
 
-                     <button 
-  onClick={() => setShowConfirmBooking(true)}
-  disabled={isBookingLoading}
-  className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
->
-  {isBookingLoading ? (
-    <>
-      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-      Processing...
-    </>
-  ) : (
-    selectedService?.price === 0 ? 'Request Consultation & Book' : 'Pay Deposit & Book'
-  )}
-</button>
+                      <button 
+                        onClick={handleBooking}
+                        disabled={isBookingLoading}
+                        className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
+                      >
+                        {isBookingLoading ? (
+                          <>
+                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            Processing...
+                          </>
+                        ) : (
+                          selectedService?.price === 0 ? 'Request Consultation & Book' : 'Pay Deposit & Book'
+                        )}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -853,7 +852,8 @@ const isBooked = bookedSlots.some((bs) => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsAiModalOpen(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              role="button"
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -863,7 +863,7 @@ const isBooked = bookedSlots.some((bs) => {
             >
               <button 
                 onClick={() => setIsAiModalOpen(false)}
-                className="absolute top-6 right-6 p-2 hover:bg-white/5 rounded-full transition-colors text-white"
+                className="absolute top-6 right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
               >
                 <X size={20} />
               </button>
@@ -901,7 +901,7 @@ const isBooked = bookedSlots.some((bs) => {
                   <button 
                     onClick={askAi}
                     disabled={isAiLoading || !aiPrompt}
-                    className="absolute bottom-4 right-4 p-3 rounded-xl bg-[#ff0090] text-white hover:bg-[#ff33a3] transition-all disabled:opacity-50"
+                    className="absolute bottom-4 right-4 p-3 rounded-xl bg-[#ff0090] text-white hover:bg-[#ff1a9b] hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 disabled:opacity-50 shadow-lg hover:shadow-[#ff0090]/40"
                   >
                     {isAiLoading ? (
                       <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -951,16 +951,7 @@ const isBooked = bookedSlots.some((bs) => {
             </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-            {[
-              { id: 'braids2', title: 'Knotless Braids' },
-              { id: 'braids3', title: 'Boho Braids' },
-              { id: 'braids4', title: 'Stitch Braids' },
-              { id: 'braids5', title: 'Traditional Sew-in' },
-              { id: 'braids6', title: 'Fulani Braids' },
-              { id: 'braids7', title: 'Passion Twists' },
-              { id: 'braids8', title: 'Butterfly Locs' },
-              { id: 'braids9', title: 'Box Braids' }
-            ].map((item, i) => (
+            {gallery.map((item, i) => (
               <motion.div
                 key={item.id}
                 initial={{ opacity: 0, y: 20 }}
@@ -970,7 +961,7 @@ const isBooked = bookedSlots.some((bs) => {
                 className="group relative aspect-[3/4] rounded-3xl overflow-hidden border border-white/10"
               >
                 <img 
-                  src={`https://picsum.photos/seed/${item.id}/600/800`} 
+                  src={item.image_url} 
                   alt={item.title}
                   className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                   referrerPolicy="no-referrer"
@@ -1039,7 +1030,7 @@ const isBooked = bookedSlots.some((bs) => {
             <div className="col-span-2">
               <button 
                 onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className="flex items-center gap-2 mb-6 cursor-pointer group"
+                className="flex items-center gap-2 mb-6 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
               >
                 <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
                   <Scissors className="text-white w-5 h-5" />
@@ -1123,7 +1114,7 @@ const isBooked = bookedSlots.some((bs) => {
                     }
                   }
                 }}
-                className="hover:text-white transition-colors opacity-20 hover:opacity-100 cursor-pointer"
+                className="hover:text-white transition-all duration-300 opacity-20 hover:opacity-100 cursor-pointer hover:scale-110 active:scale-90"
               >
                 Test Email
               </button>
@@ -1142,7 +1133,8 @@ const isBooked = bookedSlots.some((bs) => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsAuthModalOpen(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+              role="button"
+              className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-pointer"
             />
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -1152,7 +1144,7 @@ const isBooked = bookedSlots.some((bs) => {
             >
               <button 
                 onClick={() => setIsAuthModalOpen(false)}
-                className="absolute top-6 right-6 p-2 hover:bg-white/5 rounded-full transition-colors text-white"
+                className="absolute top-6 right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
               >
                 <X size={20} />
               </button>
@@ -1192,7 +1184,7 @@ const isBooked = bookedSlots.some((bs) => {
                   <button 
                     type="submit"
                     disabled={isAuthLoading}
-                    className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                   >
                     {isAuthLoading ? (
                       <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -1224,7 +1216,8 @@ const isBooked = bookedSlots.some((bs) => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsDashboardOpen(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+              role="button"
+              className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-pointer"
             />
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -1240,19 +1233,30 @@ const isBooked = bookedSlots.some((bs) => {
                   <div>
                     <h3 className="text-xl font-bold text-white">{user?.name || user?.email}</h3>
                     <p className="text-xs text-white/40">Manage your appointments</p>
+                    {user?.email === 'owner@example.com' && (
+                      <button 
+                        onClick={() => {
+                          setIsDashboardOpen(false);
+                          setIsAdminOpen(true);
+                        }}
+                        className="mt-2 text-[#ff0090] text-[10px] font-bold uppercase tracking-widest hover:underline"
+                      >
+                        Admin Dashboard
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-4">
                   <button 
                     onClick={handleLogout}
-                    className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 transition-all"
+                    className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 hover:scale-[1.05] active:scale-[0.95] transition-all duration-300"
                   >
                     <LogOut size={14} />
                     Logout
                   </button>
                   <button 
                     onClick={() => setIsDashboardOpen(false)}
-                    className="p-2 hover:bg-white/5 rounded-full transition-colors text-white"
+                    className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
                   </button>
@@ -1281,7 +1285,12 @@ const isBooked = bookedSlots.some((bs) => {
                             <div className="flex flex-wrap gap-4 mt-1">
                               <span className="flex items-center gap-1.5 text-xs text-white/40">
                                 <Calendar size={12} />
-                                {booking.booking_date}
+                                {new Date(booking.booking_date).toLocaleString('en-US', { 
+                                  month: 'short', 
+                                  day: 'numeric', 
+                                  hour: 'numeric', 
+                                  minute: '2-digit' 
+                                })}
                               </span>
                               <span className="flex items-center gap-1.5 text-xs text-white/40">
                                 <Clock size={12} />
@@ -1302,7 +1311,7 @@ const isBooked = bookedSlots.some((bs) => {
                           {booking.status === 'confirmed' && (
                             <button 
                               onClick={() => cancelBooking(booking.id)}
-                              className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 transition-all ml-auto sm:ml-0"
+                              className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 ml-auto sm:ml-0"
                             >
                               Cancel
                             </button>
@@ -1322,7 +1331,7 @@ const isBooked = bookedSlots.some((bs) => {
                         setIsDashboardOpen(false);
                         setIsBookingModalOpen(true);
                       }}
-                      className="mt-6 text-[#ff0090] font-bold hover:underline"
+                      className="mt-6 text-[#ff0090] font-bold hover:underline hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 inline-block"
                     >
                       Book your first session
                     </button>
@@ -1334,68 +1343,19 @@ const isBooked = bookedSlots.some((bs) => {
         )}
       </AnimatePresence>
 
-{/* Confirm Booking Modal */}
-<AnimatePresence>
-  {showConfirmBooking && (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={() => setShowConfirmBooking(false)}
-        className="absolute inset-0 bg-black/80 backdrop-blur-md"
-      />
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        className="relative w-full max-w-md bg-[#151515] rounded-[32px] p-8 border border-white/10"
-      >
-        <h3 className="text-xl font-bold mb-2">Confirm your booking</h3>
-        <p className="text-white/60 text-sm mb-6">
-          Please double-check everything before we take you to payment.
-        </p>
-
-        <div className="p-4 rounded-2xl bg-black/40 border border-white/5 space-y-2 text-sm">
-          <div className="flex justify-between gap-4">
-            <span className="text-white/50">Service</span>
-            <span className="font-semibold text-right">{selectedService?.name}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span className="text-white/50">Date & Time</span>
-            <span className="font-semibold text-right">
-              {bookingDate && selectedTime ? `${format(bookingDate, 'MMM d, yyyy')} • ${selectedTime}` : ''}
-            </span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span className="text-white/50">Email</span>
-            <span className="font-semibold text-right">{customerEmail}</span>
-          </div>
-        </div>
-
-        <div className="mt-6 flex gap-3">
-          <button
-            onClick={() => setShowConfirmBooking(false)}
-            className="flex-1 py-3 rounded-2xl border border-white/10 hover:bg-white/5 transition-all font-bold"
-          >
-            Go Back
-          </button>
-
-          <button
-            onClick={async () => {
-              setShowConfirmBooking(false);
-              await handleBooking();
+      <AnimatePresence>
+        {isAdminOpen && (
+          <AdminPanel 
+            isOpen={isAdminOpen} 
+            onClose={() => setIsAdminOpen(false)} 
+            onRefreshData={() => {
+              fetchServices();
+              fetchGallery();
+              fetchSettings();
             }}
-            className="flex-1 py-3 rounded-2xl bg-[#ff0090] hover:bg-[#ff33a3] transition-all font-bold"
-          >
-            Confirm
-          </button>
-        </div>
-      </motion.div>
-    </div>
-  )}
-</AnimatePresence>
-
+          />
+        )}
+      </AnimatePresence>
 
       {/* Success Modal */}
       <AnimatePresence>
@@ -1406,7 +1366,8 @@ const isBooked = bookedSlots.some((bs) => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setShowSuccessModal(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+              role="button"
+              className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-pointer"
             />
             <motion.div 
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
@@ -1423,7 +1384,7 @@ const isBooked = bookedSlots.some((bs) => {
               </p>
               <button 
                 onClick={() => setShowSuccessModal(false)}
-                className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff33a3] transition-all shadow-lg shadow-[#ff0090]/20"
+                className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
               >
                 Great, thanks!
               </button>
