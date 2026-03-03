@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AdminPanel } from './components/AdminPanel';
 import { cn } from './lib/utils';
@@ -311,12 +311,36 @@ export default function App() {
     }
   };
 
-  const timeSlots = [
-    '08:00 AM', '09:00 AM', '10:00 AM', '11:00 AM', 
-    '12:00 PM', '01:00 PM', '02:00 PM', '03:00 PM', 
-    '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM',
-    '08:00 PM', '09:00 PM'
-  ];
+  const timeSlots = useMemo(() => {
+    if (!bookingDate || !settings.business_hours) {
+      return [
+        '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', 
+        '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM', 
+        '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM'
+      ];
+    }
+    
+    const dayOfWeek = bookingDate.getDay();
+    const dayConfig = settings.business_hours[dayOfWeek];
+    
+    if (!dayConfig || !dayConfig.active) return [];
+    
+    const slots = [];
+    const [startH, startM] = dayConfig.start.split(':').map(Number);
+    const [endH, endM] = dayConfig.end.split(':').map(Number);
+    
+    let current = new Date();
+    current.setHours(startH, startM, 0, 0);
+    
+    const end = new Date();
+    end.setHours(endH, endM, 0, 0);
+    
+    while (current < end) {
+      slots.push(current.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
+      current.setHours(current.getHours() + 1);
+    }
+    return slots;
+  }, [bookingDate, settings]);
 
   return (
     <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">

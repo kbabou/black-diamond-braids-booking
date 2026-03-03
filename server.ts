@@ -122,9 +122,13 @@ const settingsCount = db.prepare("SELECT COUNT(*) as count FROM settings").get()
 if (settingsCount.count === 0) {
   const insertSetting = db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
   insertSetting.run("business_hours", JSON.stringify({
-    start: "09:00",
-    end: "20:00",
-    days: [1, 2, 3, 4, 5, 6] // Mon-Sat
+    1: { start: "09:00", end: "20:00", active: true }, // Mon
+    2: { start: "09:00", end: "20:00", active: true }, // Tue
+    3: { start: "09:00", end: "20:00", active: true }, // Wed
+    4: { start: "09:00", end: "20:00", active: true }, // Thu
+    5: { start: "09:00", end: "20:00", active: true }, // Fri
+    6: { start: "09:00", end: "20:00", active: true }, // Sat
+    0: { start: "09:00", end: "20:00", active: false } // Sun
   }));
 }
 
@@ -347,9 +351,36 @@ app.post("/api/bookings/cancel", authenticate, (req: any, res) => {
 
 // Helper for availability check
 function isSlotAvailable(dateStr: string, durationMins: number) {
-  const requestedStart = new Date(dateStr).getTime();
-  if (isNaN(requestedStart)) return true; // Should not happen with ISO dates
+  const date = new Date(dateStr);
+  const requestedStart = date.getTime();
+  if (isNaN(requestedStart)) return true;
   const requestedEnd = requestedStart + durationMins * 60 * 1000;
+
+  // Check business hours
+  const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'business_hours'").get() as any;
+  if (settingsRow) {
+    try {
+      const businessHours = JSON.parse(settingsRow.value);
+      const dayOfWeek = date.getDay();
+      const dayConfig = businessHours[dayOfWeek];
+      
+      if (!dayConfig || !dayConfig.active) return false;
+      
+      const [startH, startM] = dayConfig.start.split(':').map(Number);
+      const [endH, endM] = dayConfig.end.split(':').map(Number);
+      
+      const dayStart = new Date(date);
+      dayStart.setHours(startH, startM, 0, 0);
+      const dayEnd = new Date(date);
+      dayEnd.setHours(endH, endM, 0, 0);
+      
+      if (requestedStart < dayStart.getTime() || requestedEnd > dayEnd.getTime()) {
+        return false;
+      }
+    } catch (e) {
+      console.error("Error parsing business hours in isSlotAvailable", e);
+    }
+  }
 
   // Two intervals [s1, e1] and [s2, e2] overlap if s1 < e2 AND s2 < e1
   // We use unixepoch for comparison in SQLite

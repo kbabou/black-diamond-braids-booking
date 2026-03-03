@@ -188,7 +188,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="relative w-full max-w-6xl bg-[#111] rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="relative w-full max-w-6xl bg-[#111] rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col h-[85vh]"
       >
         <div className="flex h-full">
           {/* Sidebar */}
@@ -449,7 +449,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                   <div className="grid grid-cols-3 gap-4">
                     {gallery.map(item => (
                       <div key={item.id} className="group relative aspect-square rounded-2xl overflow-hidden border border-white/5">
-                        <img src={item.image_url} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <img 
+                          src={item.image_url} 
+                          className="w-full h-full object-cover object-center" 
+                          referrerPolicy="no-referrer" 
+                        />
                         <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center">
                           <button 
                             onClick={() => handleDeleteGalleryItem(item.id)}
@@ -487,25 +491,58 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       <Clock size={20} className="text-[#ff0090]" />
                       Business Hours
                     </h4>
-                    <div className="grid grid-cols-2 gap-6">
-                      <div>
-                        <label className="block text-xs text-white/40 uppercase tracking-widest mb-2">Opening Time</label>
-                        <input 
-                          type="time"
-                          value={settings.business_hours?.start || "09:00"}
-                          onChange={e => handleUpdateSettings('business_hours', { ...settings.business_hours, start: e.target.value })}
-                          className="w-full bg-black border border-white/10 rounded-xl px-4 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-white/40 uppercase tracking-widest mb-2">Closing Time</label>
-                        <input 
-                          type="time"
-                          value={settings.business_hours?.end || "20:00"}
-                          onChange={e => handleUpdateSettings('business_hours', { ...settings.business_hours, end: e.target.value })}
-                          className="w-full bg-black border border-white/10 rounded-xl px-4 py-2 text-white"
-                        />
-                      </div>
+                    <div className="space-y-6">
+                      {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((dayName, idx) => {
+                        const dayData = settings.business_hours?.[idx] || { start: "09:00", end: "20:00", active: true };
+                        return (
+                          <div key={dayName} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-black/40 border border-white/5">
+                            <div className="flex items-center gap-4">
+                              <button
+                                onClick={() => handleUpdateSettings('business_hours', { 
+                                  ...settings.business_hours, 
+                                  [idx]: { ...dayData, active: !dayData.active } 
+                                })}
+                                className={cn(
+                                  "w-12 h-6 rounded-full transition-all relative",
+                                  dayData.active ? "bg-[#ff0090]" : "bg-white/10"
+                                )}
+                              >
+                                <div className={cn(
+                                  "absolute top-1 w-4 h-4 rounded-full bg-white transition-all",
+                                  dayData.active ? "left-7" : "left-1"
+                                )} />
+                              </button>
+                              <span className={cn("font-bold text-sm", dayData.active ? "text-white" : "text-white/20")}>{dayName}</span>
+                            </div>
+                            
+                            {dayData.active ? (
+                              <div className="flex items-center gap-3">
+                                <input 
+                                  type="time"
+                                  value={dayData.start}
+                                  onChange={e => handleUpdateSettings('business_hours', { 
+                                    ...settings.business_hours, 
+                                    [idx]: { ...dayData, start: e.target.value } 
+                                  })}
+                                  className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
+                                />
+                                <span className="text-white/20">to</span>
+                                <input 
+                                  type="time"
+                                  value={dayData.end}
+                                  onChange={e => handleUpdateSettings('business_hours', { 
+                                    ...settings.business_hours, 
+                                    [idx]: { ...dayData, end: e.target.value } 
+                                  })}
+                                  className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
+                                />
+                              </div>
+                            ) : (
+                              <span className="text-xs text-white/20 italic">Closed</span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
