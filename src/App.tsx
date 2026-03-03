@@ -420,66 +420,67 @@ const getSlotMs = (day: Date, timeLabel: string) => {
         </button>
       </div>
 
-      <div className="flex flex-col gap-8">
-        <a
-          href="#services"
-          onClick={() => setIsMenuOpen(false)}
-          className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-        >
-          Services
-        </a>
-        <a
-          href="#gallery"
-          onClick={() => setIsMenuOpen(false)}
-          className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-        >
-          Gallery
-        </a>
-        <a
-          href="#about"
-          onClick={() => setIsMenuOpen(false)}
-          className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-        >
-          About
-        </a>
+     <div className="flex flex-col gap-8">
+  <a
+    href="#services"
+    onClick={() => setIsMenuOpen(false)}
+    className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+  >
+    Services
+  </a>
 
-        <button
-          onClick={() => {
-            setIsMenuOpen(false);
-            setIsAiModalOpen(true);
-          }}
-          className="flex items-center gap-3 text-2xl font-medium text-[#ff0090]"
-        >
-          <MessageSquare size={24} />
-          AI Style Guide
-        </button>
+  <a
+    href="#gallery"
+    onClick={() => setIsMenuOpen(false)}
+    className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+  >
+    Gallery
+  </a>
 
-        {/* ✅ Mobile Login / Account */}
-        {user ? (
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              setIsDashboardOpen(true);
-            }}
-            className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
-          >
-            <User size={24} />
-            My Account
-          </button>
-        ) : (
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              setIsAuthModalOpen(true);
-            }}
-            className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
-          >
-            <User size={24} />
-            Log In
-          </button>
-        )}
-      </div>
+  <a
+    href="#about"
+    onClick={() => setIsMenuOpen(false)}
+    className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+  >
+    About
+  </a>
 
+  <button
+    onClick={() => {
+      setIsMenuOpen(false);
+      setIsAiModalOpen(true);
+    }}
+    className="flex items-center gap-3 text-2xl font-medium text-[#ff0090]"
+  >
+    <MessageSquare size={24} />
+    AI Style Guide
+  </button>
+
+  {/* ✅ Mobile Login / Account */}
+  {user ? (
+    <button
+      onClick={() => {
+        setIsMenuOpen(false);
+        setIsDashboardOpen(true);
+      }}
+      className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+    >
+      <User size={24} />
+      My Account
+    </button>
+  ) : (
+    <button
+      onClick={() => {
+        setIsMenuOpen(false);
+        setIsAuthModalOpen(true);
+      }}
+      className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+    >
+      <User size={24} />
+      Log In
+    </button>
+  )}
+</div>
       <div className="mt-auto pt-12">
         <button
           onClick={() => {
