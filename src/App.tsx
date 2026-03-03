@@ -71,9 +71,13 @@ export default function App() {
       const res = await fetch('/api/auth/me');
       if (res.ok) {
         const data = await res.json();
-        setUser(data);
+        const isAdmin = data.isAdmin || (data.email && data.email.toLowerCase() === 'owner@example.com');
+        setUser({ ...data, isAdmin });
+        console.log('User fetched:', { ...data, isAdmin });
       }
-    } catch (err) {}
+    } catch (err) {
+      console.error('Error fetching user:', err);
+    }
   };
 
   const fetchMyBookings = async () => {
@@ -178,7 +182,8 @@ export default function App() {
       });
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user);
+        const isAdmin = data.user.isAdmin || (data.user.email && data.user.email.toLowerCase() === 'owner@example.com');
+        setUser({ ...data.user, isAdmin });
         setIsAuthModalOpen(false);
       }
     } catch (err) {
@@ -341,6 +346,16 @@ export default function App() {
                 AI Style Guide
               </button>
               
+              {user && (user.isAdmin || user.email?.toLowerCase() === 'owner@example.com') && (
+                <button 
+                  onClick={() => setIsAdminOpen(true)}
+                  className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090] text-white text-sm font-bold hover:bg-[#ff33a3] hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 shadow-lg shadow-[#ff0090]/20"
+                >
+                  <Settings size={16} />
+                  Admin
+                </button>
+              )}
+              
               {user ? (
                 <button 
                   onClick={() => setIsDashboardOpen(true)}
@@ -438,8 +453,20 @@ export default function App() {
               </button>
             </div>
 
-            
             <div className="mt-auto pt-12 space-y-4">
+              {user && (user.isAdmin || user.email?.toLowerCase() === 'owner@example.com') && (
+                <button 
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    setIsAdminOpen(true);
+                  }}
+                  className="w-full py-4 rounded-2xl bg-[#ff0090] text-white text-xl font-bold flex items-center justify-center gap-3 hover:bg-[#ff33a3] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20"
+                >
+                  <Settings size={24} />
+                  Admin Dashboard
+                </button>
+              )}
+
               {user ? (
                 <button 
                   onClick={() => {
@@ -1235,7 +1262,7 @@ export default function App() {
                   <div>
                     <h3 className="text-xl font-bold text-white">{user?.name || user?.email}</h3>
                     <p className="text-xs text-white/40">Manage your appointments</p>
-                    {user?.isAdmin && (
+                    {(user?.isAdmin || (user?.email && user.email.toLowerCase() === 'owner@example.com')) && (
                       <button 
                         onClick={() => {
                           setIsDashboardOpen(false);

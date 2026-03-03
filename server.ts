@@ -301,7 +301,9 @@ app.post("/api/auth/google", async (req, res) => {
 
     const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
     res.cookie("auth_token", authToken, { httpOnly: true, secure: true, sameSite: "none", maxAge: 7 * 24 * 60 * 60 * 1000 });
-    res.json({ success: true, user: { id: user.id, email: user.email, name: user.name } });
+    
+    const isAdmin = user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    res.json({ success: true, user: { id: user.id, email: user.email, name: user.name, isAdmin } });
   } catch (err) {
     console.error("Google auth error:", err);
     res.status(400).json({ error: "Invalid Google token" });
@@ -311,7 +313,8 @@ app.post("/api/auth/google", async (req, res) => {
 app.get("/api/auth/me", authenticate, (req: any, res) => {
   const user = db.prepare("SELECT id, email, name FROM users WHERE id = ?").get(req.user.id) as any;
   if (user) {
-    user.isAdmin = user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    user.isAdmin = user.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    console.log(`Auth check for ${user.email}: isAdmin=${user.isAdmin}`);
   }
   res.json(user);
 });
