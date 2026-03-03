@@ -1114,7 +1114,7 @@ export default function App() {
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
                       <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
                     </svg>
-                    @blackdiamondbraids (TikTok)
+                    @blackdiamondbraids
                   </a>
                 </li>
               </ul>
@@ -1128,27 +1128,19 @@ export default function App() {
             </div>
           </div>
           <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/40">
-            <p>© 2024 Black Diamond Braids & Weaves. All rights reserved.</p>
+            <p>© 2026 Black Diamond Braids & Weaves. All rights reserved.</p>
             <div className="flex gap-8">
-              <button 
-                onClick={async () => {
-                  const email = prompt("Enter email to send test to:");
-                  if (email) {
-                    try {
-                      const res = await fetch(`/api/test-email?email=${encodeURIComponent(email)}`);
-                      const data = await res.json();
-                      alert(data.success ? "Test email sent! Check your inbox." : `Error: ${data.error}`);
-                    } catch (err) {
-                      alert("Failed to connect to server.");
-                    }
-                  }
+              <a 
+                href="#top"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  alert("Privacy Policy: Your privacy is important to us. We only collect information necessary to provide our services and do not share your data with third parties.");
                 }}
-                className="hover:text-white transition-all duration-300 opacity-20 hover:opacity-100 cursor-pointer hover:scale-110 active:scale-90"
+                className="hover:text-white transition-colors cursor-pointer"
               >
-                Test Email
-              </button>
-              <a href="#" className="hover:text-white transition-colors">Privacy Policy</a>
-              <a href="#" className="hover:text-white transition-colors">Terms of Service</a>
+                Privacy Policy
+              </a>
             </div>
           </div>
         </div>

@@ -448,35 +448,6 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, (req, res) => {
   res.json({ success: true });
 });
 
-app.get("/api/test-email", async (req, res) => {
-  console.log("[Test Email] Endpoint hit!");
-  const testEmail = req.query.email as string || process.env.EMAIL_USER;
-  if (!resend) {
-    return res.status(500).json({ error: "Resend not configured. Please set RESEND_API_KEY." });
-  }
-  if (!testEmail) {
-    return res.status(400).json({ error: "No email provided and EMAIL_USER not set" });
-  }
-
-  console.log(`Attempting to send test email to ${testEmail}...`);
-  try {
-    const data = await resend.emails.send({
-      from: 'onboarding@resend.dev',
-      to: testEmail,
-      subject: "Test Email - Black Diamond Braids",
-      html: "<b>This is a test email to verify your configuration is working!</b>",
-    });
-    console.log("Test email sent successfully!", data);
-    res.json({ success: true, message: `Test email sent to ${testEmail}`, data });
-  } catch (error: any) {
-    console.error("Test email failed:", error);
-    res.status(500).json({ 
-      success: false, 
-      error: error.message || "Failed to send test email",
-      details: "Check your Render logs for the full error stack."
-    });
-  }
-});
 
 app.get("/api/booked-slots", (req, res) => {
   const bookings = db.prepare("SELECT booking_date, duration FROM bookings WHERE status != 'cancelled'").all() as any[];
