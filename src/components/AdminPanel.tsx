@@ -18,6 +18,9 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { io } from 'socket.io-client';
+
+const socket = io();
 
 interface AdminPanelProps {
   isOpen: boolean;
@@ -43,6 +46,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       fetchData();
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    socket.on('booking:updated', fetchData);
+    socket.on('services:updated', fetchData);
+    socket.on('gallery:updated', fetchData);
+    socket.on('settings:updated', fetchData);
+
+    return () => {
+      socket.off('booking:updated');
+      socket.off('services:updated');
+      socket.off('gallery:updated');
+      socket.off('settings:updated');
+    };
+  }, []);
 
   const fetchData = async () => {
     setIsLoading(true);

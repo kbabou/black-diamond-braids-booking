@@ -28,6 +28,9 @@ import "react-datepicker/dist/react-datepicker.css";
 import { format } from 'date-fns';
 import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
+import { io } from 'socket.io-client';
+
+const socket = io();
 
 interface Service {
   id: number;
@@ -127,6 +130,32 @@ export default function App() {
 
   useEffect(() => {
     if (user) fetchMyBookings();
+  }, [user]);
+
+  useEffect(() => {
+    socket.on('booking:updated', () => {
+      fetchBookedSlots();
+      if (user) fetchMyBookings();
+    });
+
+    socket.on('services:updated', () => {
+      fetchServices();
+    });
+
+    socket.on('gallery:updated', () => {
+      fetchGallery();
+    });
+
+    socket.on('settings:updated', () => {
+      fetchSettings();
+    });
+
+    return () => {
+      socket.off('booking:updated');
+      socket.off('services:updated');
+      socket.off('gallery:updated');
+      socket.off('settings:updated');
+    };
   }, [user]);
 
   // Check for success URL parameters

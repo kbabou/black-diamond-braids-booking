@@ -11,6 +11,8 @@ import jwt from "jsonwebtoken";
 import cookieParser from "cookie-parser";
 import { OAuth2Client } from "google-auth-library";
 import crypto from "crypto";
+import http from "http";
+import { Server } from "socket.io";
 
 // Force IPv4 resolution globally to prevent ENETUNREACH errors on IPv6-enabled networks like Render
 if (dns.setDefaultResultOrder) {
@@ -133,6 +135,13 @@ if (settingsCount.count === 0) {
 }
 
 const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
+});
 app.use(express.json());
 app.use(cookieParser());
 
@@ -438,6 +447,7 @@ app.post("/api/admin/services", authenticateAdmin, (req, res) => {
   const { name, description, price, duration, category } = req.body;
   const result = db.prepare("INSERT INTO services (name, description, price, duration, category) VALUES (?, ?, ?, ?, ?)")
     .run(name, description, price, duration, category);
+  io.emit("services:updated");
   res.json({ id: result.lastInsertRowid });
 });
 
@@ -445,11 +455,13 @@ app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
   const { name, description, price, duration, category } = req.body;
   db.prepare("UPDATE services SET name = ?, description = ?, price = ?, duration = ?, category = ? WHERE id = ?")
     .run(name, description, price, duration, category, req.params.id);
+  io.emit("services:updated");
   res.json({ success: true });
 });
 
 app.delete("/api/admin/services/:id", authenticateAdmin, (req, res) => {
   db.prepare("DELETE FROM services WHERE id = ?").run(req.params.id);
+  io.emit("services:updated");
   res.json({ success: true });
 });
 
@@ -457,11 +469,13 @@ app.post("/api/admin/gallery", authenticateAdmin, (req, res) => {
   const { title, image_url, category } = req.body;
   const result = db.prepare("INSERT INTO gallery (title, image_url, category) VALUES (?, ?, ?)")
     .run(title, image_url, category);
+  io.emit("gallery:updated");
   res.json({ id: result.lastInsertRowid });
 });
 
 app.delete("/api/admin/gallery/:id", authenticateAdmin, (req, res) => {
   db.prepare("DELETE FROM gallery WHERE id = ?").run(req.params.id);
+  io.emit("gallery:updated");
   res.json({ success: true });
 });
 
@@ -470,6 +484,7 @@ app.post("/api/admin/settings", authenticateAdmin, (req, res) => {
   const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
     .run(key, stringValue);
+  io.emit("settings:updated", { key });
   res.json({ success: true });
 });
 
@@ -486,6 +501,7 @@ app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {
 app.put("/api/admin/bookings/:id", authenticateAdmin, (req, res) => {
   const { status } = req.body;
   db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(status, req.params.id);
+  io.emit("booking:updated");
   res.json({ success: true });
 });
 
@@ -622,6 +638,7 @@ app.get("/api/booking-confirm", async (req, res) => {
         }
       }
       
+      io.emit("booking:updated");
       res.json({ success: true, booking: { serviceId, date, customerName } });
     } else {
       res.status(400).json({ success: false, message: "Payment not completed" });
@@ -645,6 +662,6 @@ if (process.env.NODE_ENV !== "production") {
   });
 }
 
-app.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
 });
