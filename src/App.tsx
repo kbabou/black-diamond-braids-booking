@@ -436,9 +436,8 @@ export default function App() {
                 <MessageSquare size={24} />
                 AI Style Guide
               </button>
-            </div>
 
-            {/* ✅ Mobile Login / Account */}
+                          {/* ✅ Mobile Login / Account */}
 {user ? (
   <button
     onClick={() => {
@@ -462,6 +461,8 @@ export default function App() {
     Log In
   </button>
 )}
+            </div>
+
             
             <div className="mt-auto pt-12 space-y-4">
               {user ? (
