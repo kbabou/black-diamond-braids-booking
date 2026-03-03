@@ -438,6 +438,31 @@ export default function App() {
               </button>
             </div>
 
+            {/* ✅ Mobile Login / Account */}
+{user ? (
+  <button
+    onClick={() => {
+      setIsMenuOpen(false);
+      setIsDashboardOpen(true);
+    }}
+    className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+  >
+    <User size={24} />
+    My Account
+  </button>
+) : (
+  <button
+    onClick={() => {
+      setIsMenuOpen(false);
+      setIsAuthModalOpen(true);
+    }}
+    className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+  >
+    <User size={24} />
+    Log In
+  </button>
+)}
+            
             <div className="mt-auto pt-12 space-y-4">
               {user ? (
                 <button 
