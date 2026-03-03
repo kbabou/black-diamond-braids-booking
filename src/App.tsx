@@ -602,7 +602,7 @@ export default function App() {
             >
               <div className="aspect-[4/5] rounded-[40px] overflow-hidden shadow-2xl border border-white/10">
                 <img 
-                  src="https://picsum.photos/seed/braids1/800/1000" 
+                  src="https://i.postimg.cc/tRZcGwcz/Image.png" 
                   alt="Braiding Art" 
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
