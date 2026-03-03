@@ -320,216 +320,181 @@ const getSlotMs = (day: Date, timeLabel: string) => {
   return (
     <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">
       {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-center w-full">
-  <div className="w-full max-w-sm sm:max-w-none">
-    <DatePicker
-      selected={bookingDate}
-      onChange={(date) => {
-        setBookingDate(date);
-        setSelectedTime(null);
-      }}
-      inline
-      minDate={new Date()}
-      dateFormat="MMMM d, yyyy"
-    />
-  </div>
-</div>
-<button 
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="flex items-center gap-2 cursor-pointer group"
-            >
-              <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
-                <Scissors className="text-white w-5 h-5" />
-              </div>
-              <span className="text-xl font-serif font-bold tracking-tight text-white">Black Diamond</span>
-            </button>
-            
-            <div className="hidden md:flex items-center gap-8">
-              <a href="#services" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Services</a>
-              <a href="#gallery" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Gallery</a>
-              <a href="#about" className="text-sm font-medium hover:text-[#ff0090] transition-colors">About</a>
-              <button 
-                onClick={() => setIsAiModalOpen(true)}
-                className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-sm font-semibold hover:bg-[#ff0090]/20 transition-all"
-              >
-                <MessageSquare size={16} />
-                AI Style Guide
-              </button>
-              
-              {user ? (
-                <button 
-                  onClick={() => setIsDashboardOpen(true)}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:bg-white/5 transition-all"
-                >
-                  <User size={16} />
-                  My Account
-                </button>
-              ) : (
-                <button 
-                  onClick={() => setIsAuthModalOpen(true)}
-                  className="text-sm font-semibold hover:text-[#ff0090] transition-colors"
-                >
-                  Log In
-                </button>
-              )}
-
-              <button 
-                onClick={() => {
-                  setBookingStep(1);
-                  setIsBookingModalOpen(true);
-                }}
-                className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff33a3] transition-all shadow-lg shadow-[#ff0090]/20"
-              >
-                Book Now
-              </button>
-            </div>
-
-            <button className="md:hidden p-2 text-white" onClick={() => setIsMenuOpen(true)}>
-              <Menu size={24} />
-            </button>
-          </div>
+<nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
+  <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div className="flex justify-between h-20 items-center">
+      <button
+        onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+        className="flex items-center gap-2 cursor-pointer group"
+      >
+        <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
+          <Scissors className="text-white w-5 h-5" />
         </div>
-      </nav>
+        <span className="text-xl font-serif font-bold tracking-tight text-white">
+          Black Diamond
+        </span>
+      </button>
 
-      {/* Mobile Menu Overlay - Moved to root level for better stacking */}
-      <AnimatePresence>
-        {isMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, x: '100%' }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed inset-0 z-[100] bg-[#0a0a0a] flex flex-col p-8 overflow-y-auto scrollbar-hide"
+      {/* Desktop nav */}
+      <div className="hidden md:flex items-center gap-8">
+        <a href="#services" className="text-sm font-medium hover:text-[#ff0090] transition-colors">
+          Services
+        </a>
+        <a href="#gallery" className="text-sm font-medium hover:text-[#ff0090] transition-colors">
+          Gallery
+        </a>
+        <a href="#about" className="text-sm font-medium hover:text-[#ff0090] transition-colors">
+          About
+        </a>
+
+        <button
+          onClick={() => setIsAiModalOpen(true)}
+          className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-sm font-semibold hover:bg-[#ff0090]/20 transition-all"
+        >
+          <MessageSquare size={16} />
+          AI Style Guide
+        </button>
+
+        {user ? (
+          <button
+            onClick={() => setIsDashboardOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:bg-white/5 transition-all"
           >
-            <div className="flex justify-between items-center mb-12">
-              <button 
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="flex items-center gap-2"
-              >
-                <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center">
-                  <Scissors className="text-white w-5 h-5" />
-                </div>
-                <span className="text-xl font-serif font-bold text-white">Black Diamond</span>
-              </button>
-              <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white">
-                <X size={24} />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-8">
-              <a 
-                href="#services" 
-                onClick={() => setIsMenuOpen(false)}
-                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-              >
-                Services
-              </a>
-              <a 
-                href="#gallery" 
-                onClick={() => setIsMenuOpen(false)}
-                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-              >
-                Gallery
-              </a>
-              <a 
-                href="#about" 
-                onClick={() => setIsMenuOpen(false)}
-                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
-              >
-                About
-              </a>
-              <button 
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  setIsAiModalOpen(true);
-                }}
-                className="flex items-center gap-3 text-2xl font-medium text-[#ff0090]"
-              >
-                <MessageSquare size={24} />
-                AI Style Guide
-              </button>
-            </div>
-{user ? (
-  <button
-    onClick={() => {
-      setIsMenuOpen(false);
-      setIsDashboardOpen(true);
-    }}
-    className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
-  >
-    <User size={24} />
-    My Account
-  </button>
-) : (
-  <button
-    onClick={() => {
-      setIsMenuOpen(false);
-      setIsAuthModalOpen(true);
-    }}
-    className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
-  >
-    <User size={24} />
-    Log In
-  </button>
-)}
-
-{user && (
-  <button
-    onClick={() => {
-      setIsMenuOpen(false);
-      handleLogout();
-    }}
-    className="flex items-center gap-3 text-2xl font-medium text-white/70 hover:text-red-400 transition-colors"
-  >
-    <LogOut size={24} />
-    Log Out
-  </button>
-)}
-
-{user ? (
-  <button
-    onClick={() => {
-      setIsMenuOpen(false);
-      setIsDashboardOpen(true);
-    }}
-    className="flex items-center gap-3 text-2xl font-medium hover:text-[#ff0090] transition-colors"
-  >
-    <User size={24} />
-    My Account
-  </button>
-) : (
-  <button
-    onClick={() => {
-      setIsMenuOpen(false);
-      setIsAuthModalOpen(true);
-    }}
-    className="flex items-center gap-3 text-2xl font-medium hover:text-[#ff0090] transition-colors"
-  >
-    <User size={24} />
-    Log In
-  </button>
-)}
-
-            <div className="mt-auto pt-12">
-              <button 
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  setBookingStep(1);
-                  setIsBookingModalOpen(true);
-                }}
-                className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold shadow-xl shadow-[#ff0090]/20"
-              >
-                Book Now
-              </button>
-            </div>
-          </motion.div>
+            <User size={16} />
+            My Account
+          </button>
+        ) : (
+          <button
+            onClick={() => setIsAuthModalOpen(true)}
+            className="text-sm font-semibold hover:text-[#ff0090] transition-colors"
+          >
+            Log In
+          </button>
         )}
-      </AnimatePresence>
+
+        <button
+          onClick={() => {
+            setBookingStep(1);
+            setIsBookingModalOpen(true);
+          }}
+          className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff33a3] transition-all shadow-lg shadow-[#ff0090]/20"
+        >
+          Book Now
+        </button>
+      </div>
+
+      {/* Mobile menu button */}
+      <button className="md:hidden p-2 text-white" onClick={() => setIsMenuOpen(true)}>
+        <Menu size={24} />
+      </button>
+    </div>
+  </div>
+</nav>
+
+{/* Mobile Menu Overlay */}
+<AnimatePresence>
+  {isMenuOpen && (
+    <motion.div
+      initial={{ opacity: 0, x: "100%" }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: "100%" }}
+      transition={{ type: "spring", damping: 25, stiffness: 200 }}
+      className="fixed inset-0 z-[100] bg-[#0a0a0a] flex flex-col p-8 overflow-y-auto scrollbar-hide"
+    >
+      <div className="flex justify-between items-center mb-12">
+        <button
+          onClick={() => {
+            setIsMenuOpen(false);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          className="flex items-center gap-2"
+        >
+          <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center">
+            <Scissors className="text-white w-5 h-5" />
+          </div>
+          <span className="text-xl font-serif font-bold text-white">Black Diamond</span>
+        </button>
+
+        <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white">
+          <X size={24} />
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-8">
+        <a
+          href="#services"
+          onClick={() => setIsMenuOpen(false)}
+          className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+        >
+          Services
+        </a>
+        <a
+          href="#gallery"
+          onClick={() => setIsMenuOpen(false)}
+          className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+        >
+          Gallery
+        </a>
+        <a
+          href="#about"
+          onClick={() => setIsMenuOpen(false)}
+          className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+        >
+          About
+        </a>
+
+        <button
+          onClick={() => {
+            setIsMenuOpen(false);
+            setIsAiModalOpen(true);
+          }}
+          className="flex items-center gap-3 text-2xl font-medium text-[#ff0090]"
+        >
+          <MessageSquare size={24} />
+          AI Style Guide
+        </button>
+
+        {/* ✅ Mobile Login / Account */}
+        {user ? (
+          <button
+            onClick={() => {
+              setIsMenuOpen(false);
+              setIsDashboardOpen(true);
+            }}
+            className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+          >
+            <User size={24} />
+            My Account
+          </button>
+        ) : (
+          <button
+            onClick={() => {
+              setIsMenuOpen(false);
+              setIsAuthModalOpen(true);
+            }}
+            className="flex items-center gap-3 text-2xl font-medium text-white hover:text-[#ff0090] transition-colors"
+          >
+            <User size={24} />
+            Log In
+          </button>
+        )}
+      </div>
+
+      <div className="mt-auto pt-12">
+        <button
+          onClick={() => {
+            setIsMenuOpen(false);
+            setBookingStep(1);
+            setIsBookingModalOpen(true);
+          }}
+          className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold shadow-xl shadow-[#ff0090]/20"
+        >
+          Book Now
+        </button>
+      </div>
+    </motion.div>
+  )}
+</AnimatePresence>
 
       {/* Hero Section */}
       <section className="relative overflow-hidden pt-12 pb-20 lg:pt-32 lg:pb-40">
