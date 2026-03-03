@@ -1064,7 +1064,7 @@ export default function App() {
             <div className="relative">
               <div className="aspect-square rounded-[40px] overflow-hidden border border-white/10">
                 <img 
-                  src="https://picsum.photos/seed/salon-owner/800/800" 
+                  src="https://i.postimg.cc/m26WyC0D/In-her-Creative-Director-Bag-New-work-on-(1).jpg" 
                   alt="About Black Diamond" 
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
