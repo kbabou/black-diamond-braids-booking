@@ -109,14 +109,13 @@ if (serviceCount.count === 0) {
 const galleryCount = db.prepare("SELECT COUNT(*) as count FROM gallery").get() as any;
 if (galleryCount.count === 0) {
   const insertGallery = db.prepare("INSERT INTO gallery (title, image_url, category) VALUES (?, ?, ?)");
-  insertGallery.run("Knotless Braids", "https://picsum.photos/seed/braids2/800/1200", "Knotless");
-  insertGallery.run("Boho Braids", "https://picsum.photos/seed/braids3/800/1200", "Boho");
-  insertGallery.run("Stitch Braids", "https://picsum.photos/seed/braids4/800/1200", "Cornrows");
-  insertGallery.run("Traditional Sew-in", "https://picsum.photos/seed/braids5/800/1200", "Sew-in");
-  insertGallery.run("Fulani Braids", "https://picsum.photos/seed/braids6/800/1200", "Braids");
-  insertGallery.run("Passion Twists", "https://picsum.photos/seed/braids7/800/1200", "Twists");
-  insertGallery.run("Butterfly Locs", "https://picsum.photos/seed/braids8/800/1200", "Locs");
-  insertGallery.run("Box Braids", "https://picsum.photos/seed/braids9/800/1200", "Braids");
+  insertGallery.run("Knotless Braids", "https://i.postimg.cc/hPSbR18n/IMG_6951_2.jpg", "Knotless");
+  insertGallery.run("Boho Braids", "https://i.postimg.cc/ZKzLRhrH/IMG_7058.jpg", "Boho");
+  insertGallery.run("Stitch Braids", "https://i.postimg.cc/wxFRL8J8/IMG_6948.jpg", "Cornrows");
+  insertGallery.run("Fulani Braids", "https://i.postimg.cc/65DShSJR/IMG_6975.jpg", "Braids");
+  //insertGallery.run("Passion Twists", "https://picsum.photos/seed/braids7/800/1200", "Twists");
+  //insertGallery.run("Butterfly Locs", "https://picsum.photos/seed/braids8/800/1200", "Locs");
+  //insertGallery.run("Box Braids", "https://picsum.photos/seed/braids9/800/1200", "Braids");
 }
 
 // Seed settings only if empty
