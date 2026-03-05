@@ -92,17 +92,16 @@ try {
 const serviceCount = db.prepare("SELECT COUNT(*) as count FROM services").get() as any;
 if (serviceCount.count === 0) {
   const insert = db.prepare("INSERT INTO services (name, description, price, duration, category) VALUES (?, ?, ?, ?, ?)");
-  insert.run("Medium Knotless Braids", "Classic medium knotless braids. Please note that price depends on length.", 18000, 300, "Knotless");
-  insert.run("Bob Knotless with Human Hair", "Shoulder length bob knotless. $220 if you provide hair, $340 if we provide human hair.", 22000, 400, "Knotless");
-  insert.run("Fulani Braids", "Beautiful Fulani style braids with intricate patterns. 5h 20m session.", 25000, 320, "Braids");
-  insert.run("Stitch Cornrows", "Neat and professional stitch cornrows. 3h 20m session.", 17000, 200, "Cornrows");
-  insert.run("Small/Medium Knotless Braids", "Small to medium sized knotless braids for a fuller look. 5h session.", 30000, 300, "Knotless");
-  insert.run("Butterfly Locs", "Distressed butterfly locs. Shoulder length included ($300). Mid-back is $450.", 30000, 400, "Locs");
+  insert.run("Medium Knotless Braids", "Classic medium knotless braids. Please note that price depends on length.", 20000, 300, "Knotless");
+  insert.run("Boho Bob Knotless", "Shoulder length boho bob knotless. Starting price...", 20000, 400, "Knotless");
+  insert.run("Fulani Braids", "Beautiful Fulani style braids with intricate patterns. Starting price... 5h 20m session.", 20000, 320, "Braids");
+  insert.run("Stitch Cornrows", "Neat and professional stitch cornrows. Starting price... 3h 20m session.", 13000, 200, "Cornrows");
+  insert.run("Small/Medium Knotless Braids", "Small to medium sized knotless braids for a fuller look. 5h session.", 22000, 300, "Knotless");
   insert.run("Passion Twist", "Mid-back passion twists. Hair not included (please purchase 9 packs of bohemian hair by freetress).", 20000, 400, "Twists");
-  insert.run("Tribal Braids", "Classic tribal braids. Hair is not included. 6h 40m session.", 20000, 400, "Braids");
-  insert.run("Senegalese Twist", "Classic Senegalese twists. 5h 50m session. All prices depend on length.", 28000, 350, "Twists");
-  insert.run("Kids Styles Box Braids", "Box braids for kids ages 10-15 years. 3h 20m session.", 15000, 200, "Kids");
-  insert.run("Other / Custom Style", "Don't see your style? Book this and we'll discuss your custom look! We will determine the price after consultation.", 0, 240, "Custom");
+  insert.run("Tribal Braids", "Classic tribal braids. 6h 40m session. Starting price...", 20000, 400, "Braids");
+  insert.run("Senegalese Twist", "Classic Senegalese twists. Starting price... 5h 50m session. All prices depend on length.", 20000, 350, "Twists");
+  insert.run("Kids Styles", "Braids for kids ages 10-15 years. Starting price...", 10000, 200, "Kids");
+  insert.run("Other / Custom Style", "Don't see your style? Book this and we'll discuss your custom look! We will determine the price after consultation.", 50000, 240, "Custom");
 }
 
 // Seed gallery only if empty
