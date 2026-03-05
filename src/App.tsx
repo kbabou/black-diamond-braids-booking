@@ -602,7 +602,7 @@ export default function App() {
             >
               <div className="aspect-[4/5] rounded-[40px] overflow-hidden shadow-2xl border border-white/10">
                 <img 
-                  src="https://picsum.photos/seed/braids1/800/1000" 
+                  src="https://i.postimg.cc/tRZcGwcz/Image.png" 
                   alt="Braiding Art" 
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
@@ -1064,7 +1064,7 @@ export default function App() {
             <div className="relative">
               <div className="aspect-square rounded-[40px] overflow-hidden border border-white/10">
                 <img 
-                  src="https://picsum.photos/seed/salon-owner/800/800" 
+                  src="https://i.postimg.cc/m26WyC0D/In_her_Creative_Director_Bag_New_work_on_(1).jpg" 
                   alt="About Black Diamond" 
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
