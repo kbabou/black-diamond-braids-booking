@@ -7,9 +7,8 @@ export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
     plugins: [react(), tailwindcss()],
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-    },
+    // REMOVED: process.env.GEMINI_API_KEY was being bundled into client JS, exposing the key.
+    // AI requests now go through /api/ai/style-advice server endpoint instead.
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

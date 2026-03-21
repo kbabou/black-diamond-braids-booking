@@ -83,3 +83,40 @@
   border-radius: 12px !important;
   color: white !important;
 }
+
+/* Mobile-friendly calendar sizing */
+@media (max-width: 640px) {
+  .react-datepicker {
+    width: 100% !important;
+    padding: 0.75rem !important;
+    border-radius: 16px !important;
+  }
+
+  .react-datepicker__month-container {
+    width: 100% !important;
+  }
+
+  .react-datepicker__day, .react-datepicker__day-name {
+    width: 2.5rem !important;
+    height: 2.5rem !important;
+    line-height: 2.5rem !important;
+    font-size: 0.95rem !important;
+    margin: 0.1rem !important;
+  }
+
+  .react-datepicker__current-month {
+    font-size: 1rem !important;
+    margin-bottom: 0.5rem !important;
+  }
+}
+
+/* Inactive/closed days styling */
+.react-datepicker__day--excluded {
+  color: rgba(255, 255, 255, 0.15) !important;
+  cursor: not-allowed !important;
+  text-decoration: line-through !important;
+}
+
+.react-datepicker__day--excluded:hover {
+  background-color: transparent !important;
+}

@@ -1,21 +1,18 @@
-import { GoogleGenAI, Type } from "@google/genai";
+// CHANGED: AI requests now go through server-side proxy to keep GEMINI_API_KEY secret.
+// Previously, the API key was bundled into client JS via vite.config.ts define.
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
-
-export async function getStyleAdvice(prompt: string, hairType?: string) {
-  const systemInstruction = `You are a professional hair braiding expert at "Black Diamond Braids & Weaves". 
-  Your goal is to help customers choose the best braiding style or weave based on their hair type, face shape, and occasion.
-  Be warm, encouraging, and professional. 
-  Suggest specific styles like Knotless Braids, Box Braids, Cornrows, or Goddess Braids.
-  Mention maintenance tips for the suggested styles.`;
-
-  const response = await ai.models.generateContent({
-    model: "gemini-3-flash-preview",
-    contents: `Customer question: ${prompt}${hairType ? `\nCustomer hair type: ${hairType}` : ""}`,
-    config: {
-      systemInstruction,
-    },
+export async function getStyleAdvice(prompt: string, hairType?: string): Promise<string> {
+  const res = await fetch('/api/ai/style-advice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, hairType }),
   });
 
-  return response.text;
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: 'Unknown error' }));
+    throw new Error(data.error || 'Failed to get style advice');
+  }
+
+  const data = await res.json();
+  return data.advice;
 }

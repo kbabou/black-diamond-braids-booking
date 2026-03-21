@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment variables (NEVER commit these)
+.env
+.env.local
+.env.production
+.env.*
+
+# Database files (contains customer PII - names, emails, phone numbers)
+*.db
+*.sqlite
+*.sqlite3
+salon.db
+
+# Fly.io
+.fly/
+
+# Claude Code local settings (personal, not for repo)
+.claude/settings.local.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# TypeScript cache
+*.tsbuildinfo

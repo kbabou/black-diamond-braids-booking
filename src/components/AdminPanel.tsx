@@ -208,45 +208,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         onClick={onClose}
         className="absolute inset-0 bg-black/90 backdrop-blur-md cursor-pointer"
       />
-      <motion.div 
+      <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="relative w-full max-w-6xl bg-[#111] rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col h-[85vh]"
+        className="relative w-full max-w-6xl bg-[#111] rounded-[28px] sm:rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col h-[92vh] sm:h-[85vh]"
       >
-        <div className="flex h-full">
-          {/* Sidebar */}
-          <div className="w-64 bg-black/40 border-r border-white/5 p-8 flex flex-col gap-2">
-            <div className="flex items-center gap-3 mb-10">
-              <div className="w-10 h-10 rounded-xl bg-[#ff0090] flex items-center justify-center text-white">
+        {/* Mobile: top nav bar. Desktop: left sidebar via flex-row */}
+        <div className="flex flex-col md:flex-row h-full overflow-hidden">
+
+          {/* ── Sidebar (desktop) / Top tab bar (mobile) ── */}
+          <div className="md:w-64 md:shrink-0 bg-black/40 md:border-r border-b md:border-b-0 border-white/5 md:p-8 flex md:flex-col gap-2 md:gap-2 overflow-x-auto scrollbar-hide px-4 pt-4 pb-0 md:px-8 md:pt-8 md:pb-8">
+            {/* Brand — hidden on mobile to save space */}
+            <div className="hidden md:flex items-center gap-3 mb-10">
+              <div className="w-10 h-10 rounded-xl bg-[#ff0090] flex items-center justify-center text-white shrink-0">
                 <SettingsIcon size={20} />
               </div>
               <h2 className="text-lg font-bold text-white">Admin</h2>
             </div>
 
-            {[
-              { id: 'bookings', label: 'Bookings', icon: Calendar },
-              { id: 'services', label: 'Services', icon: Scissors },
-              { id: 'gallery', label: 'Gallery', icon: ImageIcon },
-              { id: 'settings', label: 'Settings', icon: SettingsIcon },
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
-                className={cn(
-                  "flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition-all duration-300",
-                  activeTab === tab.id 
-                    ? "bg-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20" 
-                    : "text-white/40 hover:bg-white/5 hover:text-white"
-                )}
-              >
-                <tab.icon size={18} />
-                {tab.label}
-              </button>
-            ))}
+            {/* Tabs — horizontal scroll on mobile, vertical list on desktop */}
+            <div className="flex md:flex-col gap-2 pb-3 md:pb-0">
+              {[
+                { id: 'bookings', label: 'Bookings', icon: Calendar },
+                { id: 'services', label: 'Services', icon: Scissors },
+                { id: 'gallery', label: 'Gallery', icon: ImageIcon },
+                { id: 'settings', label: 'Settings', icon: SettingsIcon },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id as any)}
+                  className={cn(
+                    "flex items-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold transition-all duration-300 whitespace-nowrap shrink-0",
+                    activeTab === tab.id
+                      ? "bg-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20"
+                      : "text-white/40 hover:bg-white/5 hover:text-white"
+                  )}
+                >
+                  <tab.icon size={18} />
+                  <span className="md:inline">{tab.label}</span>
+                </button>
+              ))}
+            </div>
 
-            <div className="mt-auto">
-              <button 
+            {/* Close — hidden on mobile (use X button in header instead) */}
+            <div className="hidden md:block mt-auto">
+              <button
                 onClick={onClose}
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold text-white/40 hover:bg-red-500/10 hover:text-red-500 transition-all duration-300"
               >
@@ -257,39 +264,55 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
           </div>
 
           {/* Content */}
-          <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="p-8 border-b border-white/5 flex justify-between items-center bg-black/20">
-              <h3 className="text-2xl font-serif font-medium text-white capitalize">{activeTab}</h3>
-              {isLoading && <div className="w-5 h-5 border-2 border-[#ff0090] border-t-transparent rounded-full animate-spin" />}
+          <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+            <div className="px-5 py-4 sm:p-8 border-b border-white/5 flex justify-between items-center bg-black/20">
+              <h3 className="text-xl sm:text-2xl font-serif font-medium text-white capitalize">{activeTab}</h3>
+              <div className="flex items-center gap-3">
+                {isLoading && <div className="w-5 h-5 border-2 border-[#ff0090] border-t-transparent rounded-full animate-spin" />}
+                {/* Mobile close button */}
+                <button
+                  onClick={onClose}
+                  className="md:hidden p-2 hover:bg-white/10 rounded-full transition-all text-white hover:rotate-90 hover:scale-110 active:scale-90"
+                >
+                  <X size={20} />
+                </button>
+              </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-8">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-8">
               {activeTab === 'bookings' && (
                 <div className="space-y-4">
+                  {bookings.length === 0 && (
+                    <div className="text-center py-16 text-white/30 text-sm">No bookings yet.</div>
+                  )}
                   {bookings.map(booking => (
-                    <div key={booking.id} className="p-6 rounded-3xl bg-white/5 border border-white/5 flex justify-between items-center gap-6">
-                      <div className="flex items-center gap-6">
-                        <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/40">
-                          <Calendar size={20} />
+                    <div key={booking.id} className="p-4 sm:p-6 rounded-3xl bg-white/5 border border-white/5 flex flex-col sm:flex-row justify-between gap-4 sm:gap-6">
+                      <div className="flex items-start gap-4">
+                        <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/40 shrink-0 mt-0.5">
+                          <Calendar size={18} />
                         </div>
-                        <div>
-                          <h4 className="font-bold text-white">{booking.customer_name}</h4>
-                          <p className="text-xs text-white/40">{booking.customer_email}</p>
-                          <div className="flex gap-4 mt-2">
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-white truncate">{booking.customer_name}</h4>
+                          <p className="text-xs text-white/40 truncate">{booking.customer_email}</p>
+                          {/* ADDED: show phone number in admin booking list */}
+                          {booking.customer_phone && (
+                            <p className="text-xs text-[#ff0090]/70 truncate">📞 {booking.customer_phone}</p>
+                          )}
+                          <div className="flex flex-wrap gap-3 mt-2">
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
                               <Scissors size={10} /> {booking.service_name}
                             </span>
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
-                              <Clock size={10} /> {new Date(booking.booking_date).toLocaleString()}
+                              <Clock size={10} /> {new Date(booking.booking_date).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
                             </span>
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <select 
+                      <div className="flex items-center gap-3 sm:shrink-0">
+                        <select
                           value={booking.status}
                           onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
-                          className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#ff0090]"
+                          className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#ff0090] w-full sm:w-auto"
                         >
                           <option value="pending">Pending</option>
                           <option value="confirmed">Confirmed</option>
@@ -389,7 +412,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           <div className="flex justify-between items-center">
                             <div>
                               <h4 className="font-bold text-white">{service.name}</h4>
-                              <p className="text-xs text-white/40">${service.price / 100} • {service.duration} mins • {service.category}</p>
+                              {/* FIXED: display human-readable duration */}
+                              <p className="text-xs text-white/40">
+                                ${service.price / 100} •{' '}
+                                {(() => {
+                                  const h = Math.floor(service.duration / 60);
+                                  const m = service.duration % 60;
+                                  return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+                                })()} •{' '}
+                                {service.category}
+                              </p>
                             </div>
                             <div className="flex gap-2">
                               <button 
@@ -470,7 +502,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                   </div>
 
                   {/* List Gallery */}
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                     {gallery.map(item => (
                       <div key={item.id} className="group relative aspect-square rounded-2xl overflow-hidden border border-white/5">
                         <img 
