@@ -277,6 +277,13 @@ if (settingsCount.count === 0) {
     0: { start: "09:00", end: "20:00", active: false }
   }));
 }
+// Seed buffer_minutes setting if not exists
+try {
+  const bufferExists = db.prepare("SELECT id FROM settings WHERE key = 'buffer_minutes'").get();
+  if (!bufferExists) {
+    db.prepare("INSERT INTO settings (key, value) VALUES ('buffer_minutes', '15')").run();
+  }
+} catch (e) {}
 
 const app = express();
 
@@ -565,17 +572,80 @@ async function sendConfirmationEmail(booking: {
 }
 
 // ──────────────────────────────────────────────────
+// Cancellation Email
+// ──────────────────────────────────────────────────
+async function sendCancellationEmail(booking: {
+  customerName: string;
+  customerEmail: string;
+  serviceName: string;
+  date: string;
+}) {
+  console.log(`[Email] Preparing cancellation email for ${booking.customerEmail}...`);
+  const safeName = sanitizeString(booking.customerName, 200);
+  const safeService = sanitizeString(booking.serviceName, 200);
+  const formattedDate = new Date(booking.date).toLocaleString('en-US', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'
+  });
+
+  const customerHtml = `
+    <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; background: #111; color: #fff; padding: 32px; border-radius: 20px;">
+      <h2 style="color: #ff0090;">Appointment Cancelled</h2>
+      <p>Hi ${safeName},</p>
+      <p>Your appointment has been <strong>cancelled</strong>.</p>
+      <div style="background: #1a1a1a; padding: 16px; border-radius: 12px; margin: 16px 0;">
+        <p style="margin: 6px 0;"><strong>Service:</strong> ${safeService}</p>
+        <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
+      </div>
+      <p style="color: #ff6b6b; font-size: 14px;"><strong>Reminder:</strong> Deposits are non-refundable per our booking policy.</p>
+      <p>If you'd like to rebook, visit <a href="https://blackdiamondbraids.com" style="color: #ff0090;">blackdiamondbraids.com</a></p>
+      <p>Questions? Call or text us at <strong>(555) 010-0000</strong> or email <a href="mailto:studio@example.com" style="color: #ff0090;">studio@example.com</a></p>
+    </div>
+  `;
+
+  const adminHtml = `
+    <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; background: #111; color: #fff; padding: 32px; border-radius: 20px;">
+      <h2 style="color: #ff6b6b;">❌ Booking Cancelled</h2>
+      <div style="background: #1a1a1a; padding: 16px; border-radius: 12px; margin: 16px 0;">
+        <p style="margin: 6px 0;"><strong>Client:</strong> ${safeName}</p>
+        <p style="margin: 6px 0;"><strong>Email:</strong> ${booking.customerEmail}</p>
+        <p style="margin: 6px 0;"><strong>Service:</strong> ${safeService}</p>
+        <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
+      </div>
+    </div>
+  `;
+
+  try {
+    await Promise.all([
+      sendEmail({ to: booking.customerEmail, subject: '❌ Appointment Cancelled – Black Diamond Braids', html: customerHtml }),
+      sendEmail({ to: STUDIO_EMAIL, subject: `❌ Cancelled: ${safeName} – ${safeService} on ${formattedDate}`, html: adminHtml }),
+    ]);
+    console.log(`[Email] ✓ Cancellation sent to ${booking.customerEmail} + studio`);
+  } catch (error) {
+    console.error(`[Email] Failed to send cancellation emails:`, error);
+  }
+}
+
+// ──────────────────────────────────────────────────
 // Slot availability — IMPROVED: also checks temporary holds
 // ──────────────────────────────────────────────────
 function cleanExpiredHolds() {
   db.prepare("DELETE FROM slot_holds WHERE expires_at < datetime('now')").run();
 }
 
+function getBufferMinutes(): number {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'buffer_minutes'").get() as any;
+    return row ? parseInt(row.value) || 0 : 0;
+  } catch { return 0; }
+}
+
 function isSlotAvailable(dateStr: string, durationMins: number, excludeSessionId?: string) {
   const date = new Date(dateStr);
   const requestedStart = date.getTime();
   if (isNaN(requestedStart)) return true;
-  const requestedEnd = requestedStart + durationMins * 60 * 1000;
+  const bufferMins = getBufferMinutes();
+  const requestedEnd = requestedStart + (durationMins + bufferMins) * 60 * 1000;
 
   // Check business hours
   const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'business_hours'").get() as any;
@@ -603,15 +673,16 @@ function isSlotAvailable(dateStr: string, durationMins: number, excludeSessionId
     }
   }
 
-  // Check confirmed/pending bookings for overlap
+  // Check confirmed/pending bookings for overlap (includes buffer time between appointments)
   const overlaps = db.prepare(`
     SELECT id FROM bookings
     WHERE status != 'cancelled'
     AND strftime('%s', booking_date) IS NOT NULL
     AND CAST(strftime('%s', booking_date) AS INTEGER) < ?
-    AND CAST(strftime('%s', booking_date, '+' || duration || ' minutes') AS INTEGER) > ?
+    AND CAST(strftime('%s', booking_date, '+' || (duration + ?) || ' minutes') AS INTEGER) > ?
   `).all(
     Math.floor(requestedEnd / 1000),
+    bufferMins,
     Math.floor(requestedStart / 1000)
   );
 
@@ -772,8 +843,18 @@ app.post("/api/bookings/cancel", authenticate, (req: any, res) => {
     return res.status(400).json({ error: "Cannot cancel past bookings" });
   }
 
+  const service = db.prepare("SELECT name FROM services WHERE id = ?").get(booking.service_id) as any;
   db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?").run(bookingId);
   io.emit("booking:updated");
+
+  // Send cancellation emails (non-blocking)
+  sendCancellationEmail({
+    customerName: booking.customer_name,
+    customerEmail: booking.customer_email,
+    serviceName: service?.name || 'Unknown Service',
+    date: booking.booking_date,
+  }).catch(() => {});
+
   res.json({ success: true });
 });
 
@@ -819,10 +900,13 @@ app.get("/api/booked-slots", (req, res) => {
 });
 
 // ──────────────────────────────────────────────────
-// ADDED: AI Style Advice endpoint (server-side proxy for Gemini)
-// Previously the API key was bundled into client JS — now it stays on the server
+// AI Style Advice — with daily quota + response caching for free tier
 // ──────────────────────────────────────────────────
-app.post("/api/ai/style-advice", rateLimit(60 * 1000, 10), async (req, res) => {
+const AI_DAILY_LIMIT = 50; // max Gemini calls per day (free tier = 1500/day, but we conserve)
+const aiUsage = { count: 0, resetDate: new Date().toDateString() };
+const aiCache = new Map<string, { response: string; expires: number }>();
+
+app.post("/api/ai/style-advice", rateLimit(60 * 1000, 5), async (req, res) => {
   const { prompt, hairType } = req.body;
   if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
     return res.status(400).json({ error: "Prompt is required" });
@@ -833,6 +917,25 @@ app.post("/api/ai/style-advice", rateLimit(60 * 1000, 10), async (req, res) => {
     return res.status(500).json({ error: "AI service not configured. Please set GEMINI_API_KEY." });
   }
 
+  // Reset daily counter at midnight
+  const today = new Date().toDateString();
+  if (aiUsage.resetDate !== today) {
+    aiUsage.count = 0;
+    aiUsage.resetDate = today;
+  }
+
+  // Check daily limit
+  if (aiUsage.count >= AI_DAILY_LIMIT) {
+    return res.status(429).json({ error: "AI style guide has reached its daily limit. Please try again tomorrow!" });
+  }
+
+  // Check cache (normalize prompt to lowercase for better hit rate)
+  const cacheKey = (prompt.toLowerCase().trim() + (hairType || '')).slice(0, 200);
+  const cached = aiCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) {
+    return res.json({ advice: cached.response });
+  }
+
   try {
     const { GoogleGenAI } = await import("@google/genai");
     const ai = new GoogleGenAI({ apiKey });
@@ -841,7 +944,8 @@ app.post("/api/ai/style-advice", rateLimit(60 * 1000, 10), async (req, res) => {
     Your goal is to help customers choose the best braiding style or weave based on their hair type, face shape, and occasion.
     Be warm, encouraging, and professional.
     Suggest specific styles like Knotless Braids, Box Braids, Cornrows, or Goddess Braids.
-    Mention maintenance tips for the suggested styles.`;
+    Mention maintenance tips for the suggested styles.
+    Keep responses concise (under 200 words).`;
 
     const safePrompt = sanitizeString(prompt, 1000);
     const contents = `Customer question: ${safePrompt}${hairType ? `\nCustomer hair type: ${sanitizeString(hairType, 200)}` : ""}`;
@@ -852,7 +956,18 @@ app.post("/api/ai/style-advice", rateLimit(60 * 1000, 10), async (req, res) => {
       config: { systemInstruction },
     });
 
-    res.json({ advice: response.text || "Sorry, I could not generate advice at this time." });
+    const advice = response.text || "Sorry, I could not generate advice at this time.";
+    aiUsage.count++;
+
+    // Cache response for 1 hour
+    aiCache.set(cacheKey, { response: advice, expires: Date.now() + 60 * 60 * 1000 });
+    // Clean old cache entries (keep under 100)
+    if (aiCache.size > 100) {
+      const oldest = aiCache.keys().next().value;
+      if (oldest) aiCache.delete(oldest);
+    }
+
+    res.json({ advice });
   } catch (error: any) {
     console.error("Gemini API error:", error);
     res.status(500).json({ error: "AI service temporarily unavailable. Please try again." });
@@ -927,7 +1042,7 @@ app.post("/api/admin/settings", authenticateAdmin, (req, res) => {
   if (!key || typeof key !== 'string') return res.status(400).json({ error: "Setting key required" });
 
   // ADDED: Whitelist allowed setting keys
-  const allowedKeys = ['business_hours'];
+  const allowedKeys = ['business_hours', 'buffer_minutes'];
   if (!allowedKeys.includes(key)) return res.status(400).json({ error: "Invalid setting key" });
 
   const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
@@ -935,6 +1050,23 @@ app.post("/api/admin/settings", authenticateAdmin, (req, res) => {
     .run(key, stringValue);
   io.emit("settings:updated", { key });
   res.json({ success: true });
+});
+
+// Extend a specific booking's duration (admin only)
+app.post("/api/admin/bookings/:id/extend", authenticateAdmin, (req, res) => {
+  const { extraMinutes } = req.body;
+  if (typeof extraMinutes !== 'number' || extraMinutes < 15 || extraMinutes > 240) {
+    return res.status(400).json({ error: "Extra time must be between 15 and 240 minutes" });
+  }
+
+  const booking = db.prepare("SELECT * FROM bookings WHERE id = ?").get(req.params.id) as any;
+  if (!booking) return res.status(404).json({ error: "Booking not found" });
+
+  const newDuration = booking.duration + extraMinutes;
+  db.prepare("UPDATE bookings SET duration = ? WHERE id = ?").run(newDuration, req.params.id);
+  io.emit("booking:updated");
+  console.log(`[Admin] Extended booking #${req.params.id} by ${extraMinutes}min → total ${newDuration}min`);
+  res.json({ success: true, newDuration });
 });
 
 app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {
@@ -947,17 +1079,32 @@ app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {
   res.json(bookings);
 });
 
-app.put("/api/admin/bookings/:id", authenticateAdmin, (req, res) => {
+app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
   const { status } = req.body;
-  // ADDED: Validate status value
   const validStatuses = ['pending', 'confirmed', 'cancelled', 'completed'];
   if (!validStatuses.includes(status)) return res.status(400).json({ error: "Invalid status" });
 
-  const existing = db.prepare("SELECT id FROM bookings WHERE id = ?").get(req.params.id);
-  if (!existing) return res.status(404).json({ error: "Booking not found" });
+  const booking = db.prepare(`
+    SELECT b.*, s.name as service_name FROM bookings b
+    LEFT JOIN services s ON b.service_id = s.id
+    WHERE b.id = ?
+  `).get(req.params.id) as any;
+  if (!booking) return res.status(404).json({ error: "Booking not found" });
 
+  const oldStatus = booking.status;
   db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(status, req.params.id);
   io.emit("booking:updated");
+
+  // Send cancellation email when admin cancels a booking
+  if (status === 'cancelled' && oldStatus !== 'cancelled') {
+    sendCancellationEmail({
+      customerName: booking.customer_name,
+      customerEmail: booking.customer_email,
+      serviceName: booking.service_name || 'Unknown Service',
+      date: booking.booking_date,
+    }).catch(() => {});
+  }
+
   res.json({ success: true });
 });
 

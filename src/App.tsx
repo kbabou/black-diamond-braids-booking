@@ -268,18 +268,24 @@ export default function App() {
   };
 
   const cancelBooking = async (id: number) => {
-    if (!confirm("Are you sure you want to cancel this appointment?")) return;
+    if (!confirm("Are you sure you want to cancel this appointment? Note: deposits are non-refundable.")) return;
     try {
       const res = await fetch('/api/bookings/cancel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ bookingId: id })
       });
       if (res.ok) {
         fetchMyBookings();
         fetchBookedSlots();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to cancel' }));
+        alert(data.error || 'Failed to cancel booking');
       }
-    } catch (err) {}
+    } catch (err) {
+      alert('Network error. Please try again.');
+    }
   };
 
   // Body scroll lock
