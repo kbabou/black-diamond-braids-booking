@@ -2,16 +2,15 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AdminPanel } from './components/AdminPanel';
 import { cn } from './lib/utils';
-import { 
-  Calendar, 
-  Clock, 
-  Scissors, 
-  Star, 
-  ChevronRight, 
-  MessageSquare, 
-  X, 
-  Camera, 
-  CheckCircle2,
+import {
+  Calendar,
+  Clock,
+  Scissors,
+  Star,
+  ChevronRight,
+  MessageSquare,
+  X,
+  CheckCircle2,  // Camera removed — was imported but never used
   Menu,
   Instagram,
   Phone,
@@ -21,7 +20,8 @@ import {
   Mail,
   ArrowRight,
   ArrowLeft,
-  Settings
+  Settings,
+  Shield,
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -47,6 +47,7 @@ export default function App() {
   const [bookingDate, setBookingDate] = useState<Date | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
+  const [customerPhone, setCustomerPhone] = useState(''); // ADDED: phone number
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -68,18 +69,21 @@ export default function App() {
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
 
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false); // Privacy policy modal
+  const [googleClientId, setGoogleClientId] = useState('');
+
   // Auth & Data Fetching
   const fetchUser = async () => {
     try {
       const res = await fetch('/api/auth/me');
       if (res.ok) {
         const data = await res.json();
-        const isAdmin = data.isAdmin || (data.email && data.email.toLowerCase() === 'owner@example.com');
-        setUser({ ...data, isAdmin });
-        console.log('User fetched:', { ...data, isAdmin });
+        // CHANGED: Trust server-side isAdmin flag instead of hardcoding email on client
+        setUser(data);
       }
     } catch (err) {
-      console.error('Error fetching user:', err);
+      // Silent fail — user is just not logged in
     }
   };
 
@@ -110,22 +114,28 @@ export default function App() {
     } catch (err) {}
   };
 
+  // FIXED: Added try/catch to fetchGallery and fetchSettings (were crashing on network errors)
   const fetchGallery = async () => {
-    const res = await fetch('/api/gallery');
-    if (res.ok) setGallery(await res.json());
+    try {
+      const res = await fetch('/api/gallery');
+      if (res.ok) setGallery(await res.json());
+    } catch (err) {}
   };
 
   const fetchSettings = async () => {
-    const res = await fetch('/api/settings');
-    if (res.ok) setSettings(await res.json());
+    try {
+      const res = await fetch('/api/settings');
+      if (res.ok) setSettings(await res.json());
+    } catch (err) {}
   };
 
   useEffect(() => {
-    fetchUser();
-    fetchBookedSlots();
-    fetchServices();
-    fetchGallery();
-    fetchSettings();
+    // Fetch public config (Google Client ID) from server so it works in production
+    fetch('/api/config').then(r => r.json()).then(cfg => {
+      if (cfg.googleClientId) setGoogleClientId(cfg.googleClientId);
+    }).catch(() => {});
+    Promise.all([fetchUser(), fetchBookedSlots(), fetchServices(), fetchGallery(), fetchSettings()])
+      .finally(() => setIsInitialLoading(false)); // ADDED: mark initial load complete
   }, []);
 
   useEffect(() => {
@@ -158,41 +168,45 @@ export default function App() {
     };
   }, [user]);
 
-  // Check for success URL parameters
+  // FIXED: Check for success URL parameters only ONCE on mount (was running on every user change)
+  const [urlChecked, setUrlChecked] = useState(false);
   useEffect(() => {
+    if (urlChecked) return;
     const params = new URLSearchParams(window.location.search);
     const sessionId = params.get('session_id');
     const direct = params.get('direct');
-    const token = params.get('token');
-
-    if (token) {
-      // Magic link verification handled by backend redirect, but we can check if we're logged in now
-      fetchUser();
-      window.history.replaceState({}, '', window.location.pathname);
-    }
 
     if (direct === 'true') {
       setShowSuccessModal(true);
       window.history.replaceState({}, '', window.location.pathname);
+      setUrlChecked(true);
     } else if (sessionId) {
-      fetch(`/api/booking-confirm?session_id=${sessionId}`)
+      setUrlChecked(true);
+      fetch(`/api/booking-confirm?session_id=${encodeURIComponent(sessionId)}`)
         .then(res => res.json())
         .then(data => {
           if (data.success) {
             setShowSuccessModal(true);
             fetchBookedSlots();
-            if (user) fetchMyBookings();
+            fetchMyBookings();
+          } else if (data.message) {
+            alert(data.message);
           }
           window.history.replaceState({}, '', window.location.pathname);
+        })
+        .catch(() => {
+          window.history.replaceState({}, '', window.location.pathname);
         });
+    } else {
+      setUrlChecked(true);
     }
-  }, [user]);
+  }, [urlChecked]);
 
   // Google Login Init
   useEffect(() => {
-    if (isAuthModalOpen && (window as any).google) {
+    if (isAuthModalOpen && (window as any).google && googleClientId) {
       (window as any).google.accounts.id.initialize({
-        client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+        client_id: googleClientId,
         callback: handleGoogleLogin
       });
       (window as any).google.accounts.id.renderButton(
@@ -200,7 +214,7 @@ export default function App() {
         { theme: "outline", size: "large", width: "100%" }
       );
     }
-  }, [isAuthModalOpen]);
+  }, [isAuthModalOpen, googleClientId]);
 
   const handleGoogleLogin = async (response: any) => {
     try {
@@ -211,12 +225,15 @@ export default function App() {
       });
       if (res.ok) {
         const data = await res.json();
-        const isAdmin = data.user.isAdmin || (data.user.email && data.user.email.toLowerCase() === 'owner@example.com');
-        setUser({ ...data.user, isAdmin });
+        // CHANGED: Trust server-side isAdmin flag
+        setUser(data.user);
         setIsAuthModalOpen(false);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || "Google login failed");
       }
     } catch (err) {
-      alert("Google login failed");
+      alert("Network error. Please try again.");
     }
   };
 
@@ -275,28 +292,59 @@ export default function App() {
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal]);
+  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal, isAuthModalOpen, isDashboardOpen]); // FIXED: was missing isAuthModalOpen and isDashboardOpen
 
-  useEffect(() => {
-    fetch('/api/services')
-      .then(res => res.json())
-      .then(data => setServices(data));
-  }, []);
+  // REMOVED: Duplicate service fetch (already fetched in the initial useEffect above)
 
   const [isBookingLoading, setIsBookingLoading] = useState(false);
 
+  // Price formatter: $200 (no cents if whole dollar) or $200.50
+  const formatPrice = (cents: number): string => {
+    const dollars = cents / 100;
+    return dollars % 1 === 0 ? `$${dollars}` : `$${dollars.toFixed(2)}`;
+  };
+
+  // ADDED: Duration formatter — converts raw minutes to human-readable "2h 30m", "3h", "45m"
+  const formatDuration = (minutes: number): string => {
+    if (minutes < 60) return `${minutes}m`;
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  };
+
+  const [bookingError, setBookingError] = useState(''); // ADDED: inline error state
+
   const handleBooking = async () => {
+    setBookingError('');
+
     if (!selectedService || !bookingDate || !customerName || !customerEmail || !selectedTime) return;
-    
+
+    // Client-side validation before hitting the server
+    const trimmedName = customerName.trim();
+    if (trimmedName.length < 2) {
+      setBookingError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(customerEmail)) {
+      setBookingError('Please enter a valid email address.');
+      return;
+    }
+    // ADDED: Phone validation
+    const trimmedPhone = customerPhone.trim().replace(/\s/g, '');
+    if (trimmedPhone.length < 7) {
+      setBookingError('Please enter a valid phone number.');
+      return;
+    }
+
     setIsBookingLoading(true);
     try {
-      // Create a clean ISO string for the backend
       const [time, period] = selectedTime.split(' ');
       const [hours, minutes] = time.split(':');
       let h = parseInt(hours);
       if (period === 'PM' && h < 12) h += 12;
       if (period === 'AM' && h === 12) h = 0;
-      
+
       const dateObj = new Date(bookingDate);
       dateObj.setHours(h, parseInt(minutes), 0, 0);
       const isoDate = dateObj.toISOString();
@@ -306,8 +354,9 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           serviceId: selectedService.id,
-          customerName,
-          customerEmail,
+          customerName: trimmedName,
+          customerEmail: customerEmail.trim().toLowerCase(),
+          customerPhone: trimmedPhone, // ADDED
           date: isoDate,
           userId: user?.id || null
         }),
@@ -316,12 +365,14 @@ export default function App() {
       const data = await response.json();
       if (data.url) {
         window.location.href = data.url;
+      } else if (data.success && data.url) {
+        window.location.href = data.url;
       } else {
-        alert('Booking Error: ' + (data.error || 'Could not initiate payment. Please check if Stripe keys are configured in the Secrets panel.'));
+        setBookingError(data.error || 'Could not initiate payment. Please try again.');
       }
     } catch (err) {
       console.error('Booking error:', err);
-      alert('Network Error: Could not connect to the server.');
+      setBookingError('Network error. Please check your connection and try again.');
     } finally {
       setIsBookingLoading(false);
     }
@@ -340,36 +391,69 @@ export default function App() {
     }
   };
 
+  // Helper: parse a time slot string like "09:00 AM" into a Date on the given date
+  const parseSlotToDate = (dateBase: Date, timeStr: string): Date => {
+    const [time, period] = timeStr.split(' ');
+    const [hStr, mStr] = time.split(':');
+    let h = parseInt(hStr, 10);
+    const m = parseInt(mStr, 10);
+    if (period === 'PM' && h < 12) h += 12;
+    if (period === 'AM' && h === 12) h = 0;
+    const d = new Date(dateBase);
+    d.setHours(h, m, 0, 0);
+    return d;
+  };
+
   const timeSlots = useMemo(() => {
     if (!bookingDate || !settings.business_hours) {
-      return [
-        '09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', 
-        '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM', 
-        '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM'
-      ];
+      return ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM',
+        '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM',
+        '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM'];
     }
-    
+
     const dayOfWeek = bookingDate.getDay();
     const dayConfig = settings.business_hours[dayOfWeek];
-    
     if (!dayConfig || !dayConfig.active) return [];
-    
-    const slots = [];
+
     const [startH, startM] = dayConfig.start.split(':').map(Number);
     const [endH, endM] = dayConfig.end.split(':').map(Number);
-    
-    let current = new Date();
-    current.setHours(startH, startM, 0, 0);
-    
-    const end = new Date();
-    end.setHours(endH, endM, 0, 0);
-    
-    while (current < end) {
-      slots.push(current.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
-      current.setHours(current.getHours() + 1);
+
+    // Build slots anchored to bookingDate (not today's date) to avoid DST/date bugs
+    const slotBase = new Date(bookingDate);
+    slotBase.setHours(startH, startM, 0, 0);
+    const slotEnd = new Date(bookingDate);
+    slotEnd.setHours(endH, endM, 0, 0);
+
+    const now = new Date();
+    const slots: string[] = [];
+    // ADDED: service duration in ms — slots where service would exceed closing time are excluded
+    const serviceDurationMs = (selectedService?.duration || 60) * 60 * 1000;
+
+    while (slotBase < slotEnd) {
+      const slotFinishTime = slotBase.getTime() + serviceDurationMs;
+      const isPast = slotBase <= now;
+      // FIXED: slot is only valid if the ENTIRE service fits within business hours
+      const fitsInHours = slotFinishTime <= slotEnd.getTime();
+
+      if (!isPast && fitsInHours) {
+        slots.push(slotBase.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
+      }
+      slotBase.setHours(slotBase.getHours() + 1);
     }
     return slots;
   }, [bookingDate, settings]);
+
+  // ADDED: Show loading spinner while initial data loads
+  if (isInitialLoading) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-12 h-12 border-[3px] border-[#ff0090] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-white/40 text-sm font-medium">Loading Black Diamond Braids...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">
@@ -399,8 +483,8 @@ export default function App() {
                 AI Style Guide
               </button>
               
-              {user && (user.isAdmin || user.email?.toLowerCase() === 'owner@example.com') && (
-                <button 
+              {user?.isAdmin && (
+                <button
                   onClick={() => setIsAdminOpen(true)}
                   className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090] text-white text-sm font-bold hover:bg-[#ff33a3] hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 shadow-lg shadow-[#ff0090]/20"
                 >
@@ -507,8 +591,8 @@ export default function App() {
             </div>
 
             <div className="mt-auto pt-12 space-y-4">
-              {user && (user.isAdmin || user.email?.toLowerCase() === 'owner@example.com') && (
-                <button 
+              {user?.isAdmin && (
+                <button
                   onClick={() => {
                     setIsMenuOpen(false);
                     setIsAdminOpen(true);
@@ -661,7 +745,7 @@ export default function App() {
                     <Scissors size={24} />
                   </div>
                   <span className="text-xl font-bold font-serif text-[#ff0090]">
-                    {service.price === 0 ? "TBD" : `$${service.price / 100}`}
+                    {service.price === 0 ? "TBD" : formatPrice(service.price)}
                   </span>
                 </div>
                 <h3 className="text-xl font-bold mb-2 text-white">{service.name}</h3>
@@ -669,7 +753,8 @@ export default function App() {
                 <div className="flex items-center gap-4 text-xs font-semibold text-white/40">
                   <span className="flex items-center gap-1.5">
                     <Clock size={14} />
-                    {service.duration} mins
+                    {/* FIXED: display hours/minutes instead of raw minutes */}
+                    {formatDuration(service.duration)}
                   </span>
                   <span className="px-2 py-1 rounded-md bg-white/5 uppercase tracking-wider">
                     {service.category}
@@ -689,7 +774,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsBookingModalOpen(false)}
+              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -719,15 +804,17 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-                  <div className="text-xs text-white/40 leading-relaxed">
-                    A 20% deposit is required to secure your booking. The remaining balance is due at the time of service.
+                  {/* UPDATED: $30 flat deposit + non-refundable notice */}
+                  <div className="text-xs text-white/40 leading-relaxed space-y-1">
+                    <p>A <strong className="text-white">$30 flat deposit</strong> is required to secure your booking. The remaining balance is due at the time of service.</p>
+                    <p className="text-amber-400/60 font-semibold">⚠ Deposits are non-refundable.</p>
                   </div>
                 </div>
 
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
-                  <button 
-                    onClick={() => setIsBookingModalOpen(false)}
+                  <button
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
@@ -754,10 +841,11 @@ export default function App() {
                             <div className="flex justify-between items-center">
                               <span className="font-bold">{s.name}</span>
                               <span className="text-sm font-serif text-[#ff0090]">
-                                {s.price === 0 ? "TBD" : `$${s.price / 100}`}
+                                {s.price === 0 ? "TBD" : formatPrice(s.price)}
                               </span>
                             </div>
-                            <p className="text-xs text-white/50 mt-1">{s.duration} mins</p>
+                            {/* FIXED: show human-readable duration e.g. "5h" instead of "300 mins" */}
+                            <p className="text-xs text-white/50 mt-1">~{formatDuration(s.duration)}</p>
                           </button>
                         ))}
                       </div>
@@ -776,7 +864,7 @@ export default function App() {
                         <h4 className="text-xl font-bold text-white">Select Date & Time</h4>
                       </div>
                       <div className="flex flex-col gap-6">
-                        <div className="flex justify-center scale-90 sm:scale-100 origin-top">
+                        <div className="w-full">
                           <DatePicker
                             selected={bookingDate}
                             onChange={(date) => setBookingDate(date)}
@@ -786,6 +874,12 @@ export default function App() {
                             showMonthDropdown={false}
                             showYearDropdown={false}
                             dropdownMode="select"
+                            filterDate={(date) => {
+                              const day = date.getDay();
+                              const dayConfig = settings?.business_hours?.[day];
+                              return dayConfig ? dayConfig.active : true;
+                            }}
+                            calendarClassName="w-full"
                           />
                         </div>
                         
@@ -794,8 +888,8 @@ export default function App() {
                             <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                               {timeSlots.map(time => {
-                                // Check for duration-based overlap
-                                const slotStart = new Date(`${format(bookingDate, 'yyyy-MM-dd')} ${time.replace(' AM', ':00 AM').replace(' PM', ':00 PM')}`).getTime();
+                                // Use parseSlotToDate helper — avoids locale-dependent string parsing
+                                const slotStart = parseSlotToDate(bookingDate, time).getTime();
                                 const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
                                 
                                 const isBooked = bookedSlots.some(bs => {
@@ -852,24 +946,54 @@ export default function App() {
                       <div className="space-y-4">
                         <div>
                           <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Full Name</label>
-                          <input 
-                            type="text" 
+                          <input
+                            type="text"
                             value={customerName}
                             onChange={(e) => setCustomerName(e.target.value)}
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="Jane Doe"
+                            autoComplete="name"
                           />
                         </div>
                         <div>
                           <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Email Address</label>
-                          <input 
-                            type="email" 
+                          <input
+                            type="email"
                             value={customerEmail}
                             onChange={(e) => setCustomerEmail(e.target.value)}
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="jane@example.com"
+                            autoComplete="email"
                           />
                         </div>
+                        {/* ADDED: Phone number field */}
+                        <div>
+                          <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Phone Number</label>
+                          <input
+                            type="tel"
+                            value={customerPhone}
+                            onChange={(e) => setCustomerPhone(e.target.value)}
+                            className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
+                            placeholder="(404) 555-0123"
+                            autoComplete="tel"
+                          />
+                          <p className="text-[10px] text-white/30 mt-1 pl-1">We may text you for appointment details or confirmation.</p>
+                        </div>
+                      </div>
+
+                      {/* ADDED: Tangle-free & grace period notice */}
+                      <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-2">
+                        <p className="text-xs font-bold text-amber-400 uppercase tracking-widest">Before You Arrive</p>
+                        <ul className="text-xs text-white/60 space-y-1.5 list-none">
+                          <li className="flex items-start gap-2">
+                            <span className="text-amber-400 shrink-0">✂️</span>
+                            <span><strong className="text-white">Come tangle-free:</strong> Hair must be washed, fully detangled, and stretched before your appointment.</span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <span className="text-amber-400 shrink-0">⏱</span>
+                            <span><strong className="text-white">20-min grace period:</strong> After 20 minutes late, your appointment may be cancelled and your deposit forfeited.</span>
+                          </li>
+                        </ul>
                       </div>
                       
                       <div className="p-6 rounded-3xl bg-[#ff0090]/5 border border-[#ff0090]/10 space-y-4">
@@ -885,13 +1009,15 @@ export default function App() {
                           {selectedService!.price > 0 ? (
                             <>
                               <div className="flex justify-between items-center mb-2">
-                                <span className="text-sm font-medium text-white">Service Total</span>
-                                <span className="font-bold text-white">${selectedService!.price / 100}</span>
+                                <span className="text-sm font-medium text-white">Starting Total</span>
+                                <span className="font-bold text-white">{formatPrice(selectedService!.price)}</span>
                               </div>
+                              {/* CHANGED: flat $30 deposit instead of 20% */}
                               <div className="flex justify-between items-center text-[#ff0090]">
-                                <span className="text-sm font-bold">Deposit Due Now (20%)</span>
-                                <span className="font-bold">${(selectedService!.price * 0.2) / 100}</span>
+                                <span className="text-sm font-bold">Deposit Due Now (flat)</span>
+                                <span className="font-bold text-lg">$30</span>
                               </div>
+                              <p className="text-[10px] text-white/30 mt-1">Remaining balance due at appointment.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
@@ -900,11 +1026,28 @@ export default function App() {
                             </div>
                           )}
                         </div>
+                        {/* ADDED: Non-refundable deposit disclaimer — clearly shown before payment */}
+                        <div className="flex items-start gap-2 pt-2 border-t border-white/5">
+                          <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                          <p className="text-[11px] text-amber-400/80 leading-relaxed">
+                            <span className="font-bold text-amber-400">Deposit Policy:</span> All deposits are{' '}
+                            <span className="font-bold">non-refundable</span>. By proceeding, you acknowledge and agree
+                            to this policy. Please ensure your selected date and time are correct before booking.
+                            The remaining balance is due at the time of your appointment.
+                          </p>
+                        </div>
                       </div>
 
-                      <button 
+                      {/* ADDED: Inline booking error display */}
+                      {bookingError && (
+                        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium">
+                          {bookingError}
+                        </div>
+                      )}
+
+                      <button
                         onClick={handleBooking}
-                        disabled={isBookingLoading}
+                        disabled={isBookingLoading || !customerName.trim() || !customerEmail.trim() || !customerPhone.trim()}
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                       >
                         {isBookingLoading ? (
@@ -1032,7 +1175,7 @@ export default function App() {
               </div>
             </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
             {gallery.map((item, i) => (
               <motion.div
                 key={item.id}
@@ -1061,18 +1204,25 @@ export default function App() {
       <section id="about" className="py-24 bg-[#050505] overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid lg:grid-cols-2 gap-16 items-center">
-            <div className="relative">
+            {/* Badge uses pb-10 pr-10 on the wrapper to reserve space for the absolutely-positioned badge on desktop,
+                and switches to a stacked layout on mobile to avoid viewport overflow */}
+            <div className="relative pb-10 pr-10 lg:pb-10 lg:pr-10 max-sm:pb-0 max-sm:pr-0">
               <div className="aspect-square rounded-[40px] overflow-hidden border border-white/10">
-                <img 
-                  src="https://i.postimg.cc/m26WyC0D/In_her_Creative_Director_Bag_New_work_on_(1).jpg" 
-                  alt="About Black Diamond" 
+                <img
+                  src="https://i.postimg.cc/m26WyC0D/In_her_Creative_Director_Bag_New_work_on_(1).jpg"
+                  alt="About Black Diamond"
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
                 />
               </div>
-              <div className="absolute -bottom-8 -right-8 w-48 h-48 bg-[#ff0090] rounded-[32px] p-8 flex flex-col justify-center text-white shadow-2xl">
+              {/* Desktop: absolute badge; Mobile: inline block below image */}
+              <div className="hidden sm:flex absolute bottom-0 right-0 w-40 h-40 bg-[#ff0090] rounded-[32px] p-6 flex-col justify-center text-white shadow-2xl">
                 <span className="text-4xl font-serif font-bold mb-1">6+</span>
                 <span className="text-xs font-bold uppercase tracking-widest opacity-80">Years of Experience</span>
+              </div>
+              <div className="sm:hidden mt-4 inline-flex items-center gap-3 bg-[#ff0090] rounded-2xl px-5 py-3 text-white shadow-xl">
+                <span className="text-2xl font-serif font-bold">6+</span>
+                <span className="text-xs font-bold uppercase tracking-widest opacity-90">Years Experience</span>
               </div>
             </div>
 
@@ -1174,26 +1324,42 @@ export default function App() {
             </div>
             <div>
               <h4 className="font-bold mb-6 text-[#ff0090]">Hours</h4>
-              <ul className="space-y-4 text-sm text-white/60">
-                <li>Mon - Sun: 8am - 10pm</li>
-                <li>Open 7 Days a Week</li>
+              {/* Dynamic hours from admin settings */}
+              <ul className="space-y-2 text-sm text-white/60">
+                {settings.business_hours ? (
+                  ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((day, idx) => {
+                    const cfg = settings.business_hours[idx];
+                    if (!cfg) return null;
+                    const fmt = (t: string) => {
+                      const [h, m] = t.split(':').map(Number);
+                      const period = h >= 12 ? 'pm' : 'am';
+                      const h12 = h % 12 || 12;
+                      return m === 0 ? `${h12}${period}` : `${h12}:${String(m).padStart(2,'0')}${period}`;
+                    };
+                    return (
+                      <li key={day} className="flex justify-between gap-3">
+                        <span className={cn("font-medium", cfg.active ? "text-white/70" : "text-white/20")}>{day}</span>
+                        <span className={cfg.active ? "" : "italic text-white/20"}>
+                          {cfg.active ? `${fmt(cfg.start)} – ${fmt(cfg.end)}` : 'Closed'}
+                        </span>
+                      </li>
+                    );
+                  })
+                ) : (
+                  <li>Mon – Sat: 9am – 8pm</li>
+                )}
               </ul>
             </div>
           </div>
           <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/40">
             <p>© 2026 Black Diamond Braids & Weaves. All rights reserved.</p>
             <div className="flex gap-8">
-              <a 
-                href="#top"
-                onClick={(e) => {
-                  e.preventDefault();
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                  alert("Privacy Policy: Your privacy is important to us. We only collect information necessary to provide our services and do not share your data with third parties.");
-                }}
-                className="hover:text-white transition-colors cursor-pointer"
+              <button
+                onClick={() => setIsPrivacyModalOpen(true)}
+                className="hover:text-white transition-colors"
               >
                 Privacy Policy
-              </a>
+              </button>
             </div>
           </div>
         </div>
@@ -1252,6 +1418,7 @@ export default function App() {
                       value={authEmail}
                       onChange={(e) => setAuthEmail(e.target.value)}
                       placeholder="Enter your email"
+                      autoComplete="email"
                       className="w-full p-4 pl-12 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                     />
                   </div>
@@ -1270,7 +1437,12 @@ export default function App() {
                     )}
                   </button>
                   {authMessage && (
-                    <p className="text-center text-xs font-medium text-[#ff0090] animate-in fade-in slide-in-from-top-1">
+                    <p className={cn(
+                      "text-center text-xs font-medium animate-in fade-in slide-in-from-top-1 px-4 py-2.5 rounded-xl",
+                      authMessage.toLowerCase().includes('sent') || authMessage.toLowerCase().includes('check')
+                        ? "bg-emerald-500/10 text-emerald-400"
+                        : "bg-red-500/10 text-red-400"
+                    )}>
                       {authMessage}
                     </p>
                   )}
@@ -1307,7 +1479,7 @@ export default function App() {
                   <div>
                     <h3 className="text-xl font-bold text-white">{user?.name || user?.email}</h3>
                     <p className="text-xs text-white/40">Manage your appointments</p>
-                    {(user?.isAdmin || (user?.email && user.email.toLowerCase() === 'owner@example.com')) && (
+                    {user?.isAdmin && (
                       <button 
                         onClick={() => {
                           setIsDashboardOpen(false);
@@ -1369,7 +1541,12 @@ export default function App() {
                               </span>
                               <span className="flex items-center gap-1.5 text-xs text-white/40">
                                 <Clock size={12} />
-                                {booking.duration} mins
+                                {/* FIXED: human-readable duration in user dashboard */}
+                                {(() => {
+                                  const h = Math.floor(booking.duration / 60);
+                                  const m = booking.duration % 60;
+                                  return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+                                })()}
                               </span>
                             </div>
                           </div>
@@ -1429,6 +1606,74 @@ export default function App() {
               fetchSettings();
             }}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Privacy Policy Modal */}
+      <AnimatePresence>
+        {isPrivacyModalOpen && (
+          <div className="fixed inset-0 z-[130] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsPrivacyModalOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-pointer"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-lg bg-[#151515] rounded-[32px] border border-white/10 shadow-2xl overflow-hidden max-h-[85vh] flex flex-col"
+            >
+              <div className="p-8 border-b border-white/5 flex justify-between items-center">
+                <div className="flex items-center gap-3">
+                  <Shield size={20} className="text-[#ff0090]" />
+                  <h3 className="text-xl font-bold text-white">Privacy Policy</h3>
+                </div>
+                <button
+                  onClick={() => setIsPrivacyModalOpen(false)}
+                  className="p-2 hover:bg-white/10 rounded-full transition-all text-white hover:rotate-90 hover:scale-110 active:scale-90"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="p-8 overflow-y-auto space-y-5 text-sm text-white/60 leading-relaxed scrollbar-hide">
+                <p>
+                  At <strong className="text-white">Black Diamond Braids & Weaves</strong>, your privacy is important to us. This policy explains what information we collect and how we use it.
+                </p>
+                <div>
+                  <h4 className="text-white font-bold mb-2">Information We Collect</h4>
+                  <ul className="space-y-1 list-disc list-inside">
+                    <li>Name and email address (for booking appointments)</li>
+                    <li>Payment information (processed securely by Stripe — we never store your card details)</li>
+                    <li>Appointment history (to manage your bookings)</li>
+                  </ul>
+                </div>
+                <div>
+                  <h4 className="text-white font-bold mb-2">How We Use Your Information</h4>
+                  <ul className="space-y-1 list-disc list-inside">
+                    <li>To confirm and manage your appointments</li>
+                    <li>To send booking confirmations and reminders by email</li>
+                    <li>To process deposits securely via Stripe</li>
+                  </ul>
+                </div>
+                <div>
+                  <h4 className="text-white font-bold mb-2">We Do Not</h4>
+                  <ul className="space-y-1 list-disc list-inside">
+                    <li>Sell or share your data with third parties</li>
+                    <li>Store payment card details on our servers</li>
+                    <li>Send unsolicited marketing emails</li>
+                  </ul>
+                </div>
+                <div>
+                  <h4 className="text-white font-bold mb-2">Contact</h4>
+                  <p>For privacy questions, call us at <strong className="text-white">(555) 010-0000</strong> or visit our studio at 123 Example St, Marietta, GA 30067.</p>
+                </div>
+                <p className="text-white/30 text-xs">Last updated: March 2026</p>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 
