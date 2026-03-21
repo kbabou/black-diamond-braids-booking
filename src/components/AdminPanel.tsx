@@ -40,6 +40,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [editingService, setEditingService] = useState<any>(null);
   const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
+  const [extendingBookingId, setExtendingBookingId] = useState<number | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -98,6 +99,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       if (res.ok) fetchData();
     } catch (err) {
       alert("Failed to update booking");
+    }
+  };
+
+  const handleExtendBooking = async (id: number, extraMinutes: number) => {
+    try {
+      const res = await fetch(`/api/admin/bookings/${id}/extend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ extraMinutes })
+      });
+      if (res.ok) {
+        setExtendingBookingId(null);
+        fetchData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed' }));
+        alert(data.error || 'Failed to extend booking');
+      }
+    } catch (err) {
+      alert("Failed to extend booking time");
     }
   };
 
@@ -305,7 +325,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
                               <Clock size={10} /> {new Date(booking.booking_date).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
                             </span>
+                            <span className="text-[10px] text-white/60 flex items-center gap-1">
+                              ⏱ {booking.duration >= 60 ? `${Math.floor(booking.duration / 60)}h${booking.duration % 60 ? ` ${booking.duration % 60}m` : ''}` : `${booking.duration}m`}
+                            </span>
                           </div>
+                          {/* Extend time for this specific appointment */}
+                          {booking.status !== 'cancelled' && (
+                            extendingBookingId === booking.id ? (
+                              <div className="flex flex-wrap gap-2 mt-2">
+                                {[15, 30, 45, 60, 90, 120].map(mins => (
+                                  <button
+                                    key={mins}
+                                    onClick={() => handleExtendBooking(booking.id, mins)}
+                                    className="px-2 py-1 rounded-lg bg-[#ff0090]/10 text-[#ff0090] text-[10px] font-bold hover:bg-[#ff0090]/20 transition-all"
+                                  >
+                                    +{mins >= 60 ? `${mins/60}h` : `${mins}m`}
+                                  </button>
+                                ))}
+                                <button
+                                  onClick={() => setExtendingBookingId(null)}
+                                  className="px-2 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-white/10 transition-all"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setExtendingBookingId(booking.id)}
+                                className="mt-2 px-3 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-[#ff0090]/10 hover:text-[#ff0090] transition-all"
+                              >
+                                + Extend Time
+                              </button>
+                            )
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-3 sm:shrink-0">
@@ -334,32 +386,56 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       Add New Service
                     </h4>
                     <div className="grid grid-cols-2 gap-4 mb-4">
-                      <input 
-                        placeholder="Service Name"
-                        value={newService.name}
-                        onChange={e => setNewService({...newService, name: e.target.value})}
-                        className="bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
-                      />
-                      <input 
-                        placeholder="Category"
-                        value={newService.category}
-                        onChange={e => setNewService({...newService, category: e.target.value})}
-                        className="bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
-                      />
-                      <input 
-                        type="number"
-                        placeholder="Price ($)"
-                        value={newService.price}
-                        onChange={e => setNewService({...newService, price: Number(e.target.value)})}
-                        className="bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
-                      />
-                      <input 
-                        type="number"
-                        placeholder="Duration (mins)"
-                        value={newService.duration}
-                        onChange={e => setNewService({...newService, duration: Number(e.target.value)})}
-                        className="bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
-                      />
+                      <div>
+                        <label className="block text-xs text-white/50 mb-1 ml-1">Service Name</label>
+                        <input
+                          placeholder="e.g. Knotless Braids"
+                          value={newService.name}
+                          onChange={e => setNewService({...newService, name: e.target.value})}
+                          className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-white/50 mb-1 ml-1">Category</label>
+                        <select
+                          value={newService.category}
+                          onChange={e => setNewService({...newService, category: e.target.value})}
+                          className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] appearance-none"
+                        >
+                          <option value="Braids">Braids</option>
+                          <option value="Cornrows">Cornrows</option>
+                          <option value="Twists">Twists</option>
+                          <option value="Weaves">Weaves</option>
+                          <option value="Locs">Locs</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-white/50 mb-1 ml-1">Price ($)</label>
+                        <div className="relative">
+                          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 text-sm">$</span>
+                          <input
+                            type="number"
+                            placeholder="150"
+                            value={newService.price || ''}
+                            onChange={e => setNewService({...newService, price: Number(e.target.value)})}
+                            className="w-full bg-black border border-white/10 rounded-2xl pl-8 pr-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-white/50 mb-1 ml-1">Duration (minutes)</label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            placeholder="120"
+                            value={newService.duration || ''}
+                            onChange={e => setNewService({...newService, duration: Number(e.target.value)})}
+                            className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                          <span className="absolute right-4 top-1/2 -translate-y-1/2 text-white/40 text-xs">min</span>
+                        </div>
+                      </div>
                     </div>
                     <textarea 
                       placeholder="Description"
@@ -609,6 +685,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Buffer Time Between Appointments */}
+                  <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">
+                    <h4 className="text-lg font-bold mb-4 flex items-center gap-2">
+                      <Clock size={20} className="text-[#ff0090]" />
+                      Buffer Time Between Appointments
+                    </h4>
+                    <p className="text-sm text-white/40 mb-4">
+                      Add extra padding after each booking to avoid back-to-back conflicts. This time is automatically blocked after every appointment.
+                    </p>
+                    <div className="flex items-center gap-4">
+                      <select
+                        value={settings.buffer_minutes || '15'}
+                        onChange={e => handleUpdateSettings('buffer_minutes', e.target.value)}
+                        className="bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] appearance-none"
+                      >
+                        <option value="0">No buffer</option>
+                        <option value="15">15 minutes</option>
+                        <option value="30">30 minutes</option>
+                        <option value="45">45 minutes</option>
+                        <option value="60">1 hour</option>
+                        <option value="90">1.5 hours</option>
+                        <option value="120">2 hours</option>
+                      </select>
+                      <span className="text-xs text-white/40">after each appointment</span>
                     </div>
                   </div>
 
