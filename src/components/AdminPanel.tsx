@@ -318,6 +318,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           {booking.customer_phone && (
                             <p className="text-xs text-[#ff0090]/70 truncate">📞 {booking.customer_phone}</p>
                           )}
+                          {booking.hair_length && (
+                            <p className="text-xs text-white/50 truncate">📏 {booking.hair_length}</p>
+                          )}
+                          {booking.hair_color && (
+                            <p className="text-xs text-white/50 truncate">🎨 Color: {booking.hair_color}</p>
+                          )}
                           <div className="flex flex-wrap gap-3 mt-2">
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
                               <Scissors size={10} /> {booking.service_name}

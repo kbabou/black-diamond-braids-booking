@@ -47,7 +47,9 @@ export default function App() {
   const [bookingDate, setBookingDate] = useState<Date | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
-  const [customerPhone, setCustomerPhone] = useState(''); // ADDED: phone number
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [selectedLength, setSelectedLength] = useState<'Mid Back' | 'Waist Length' | 'Butt Length'>('Mid Back');
+  const [selectedColor, setSelectedColor] = useState('1B');
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -318,7 +320,29 @@ export default function App() {
     return m === 0 ? `${h}h` : `${h}h ${m}m`;
   };
 
-  const [bookingError, setBookingError] = useState(''); // ADDED: inline error state
+  const [bookingError, setBookingError] = useState('');
+
+  const HAIR_COLORS = [
+    { code: '1B', label: '1B – Natural Black' },
+    { code: '2',  label: '2 – Dark Brown' },
+    { code: '4',  label: '4 – Medium Brown' },
+    { code: '27', label: '27 – Dark Blonde' },
+    { code: '30', label: '30 – Reddish Brown' },
+    { code: 'M51',label: 'M51 – Grey' },
+    { code: '350', label: '350 – Copper Red' },
+    { code: '613', label: '613 – Platinum Blonde' },
+    { code: '33',  label: '33 – Burgundy' },
+  ];
+
+  // Services that don't need length/color options
+  const isLengthExcluded = (s: Service | null) => {
+    if (!s) return true;
+    const n = (s.name + ' ' + (s.category || '')).toLowerCase();
+    return ['bob', 'men', 'kid', 'child', 'boy', 'girl'].some(kw => n.includes(kw));
+  };
+
+  const lengthExtraMinutes: Record<string, number> = { 'Mid Back': 0, 'Waist Length': 60, 'Butt Length': 120 };
+  const effectiveDuration = (selectedService?.duration || 60) + (!isLengthExcluded(selectedService) ? (lengthExtraMinutes[selectedLength] || 0) : 0);
 
   const handleBooking = async () => {
     setBookingError('');
@@ -362,9 +386,11 @@ export default function App() {
           serviceId: selectedService.id,
           customerName: trimmedName,
           customerEmail: customerEmail.trim().toLowerCase(),
-          customerPhone: trimmedPhone, // ADDED
+          customerPhone: trimmedPhone,
           date: isoDate,
-          userId: user?.id || null
+          userId: user?.id || null,
+          hairLength: !isLengthExcluded(selectedService) ? selectedLength : undefined,
+          hairColor: selectedColor,
         }),
       });
 
@@ -780,7 +806,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); }}
+              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setBookingStep(1); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -820,7 +846,7 @@ export default function App() {
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                   <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setBookingStep(1); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
@@ -833,14 +859,11 @@ export default function App() {
                         {services.map(s => (
                           <button
                             key={s.id}
-                            onClick={() => {
-                              setSelectedService(s);
-                              setBookingStep(2);
-                            }}
+                            onClick={() => setSelectedService(s)}
                             className={cn(
                               "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
-                              selectedService?.id === s.id 
-                                ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]" 
+                              selectedService?.id === s.id
+                                ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]"
                                 : "border-white/10 hover:border-[#ff0090]/40 hover:bg-white/5 text-white"
                             )}
                           >
@@ -850,11 +873,72 @@ export default function App() {
                                 {s.price === 0 ? "TBD" : formatPrice(s.price)}
                               </span>
                             </div>
-                            {/* FIXED: show human-readable duration e.g. "5h" instead of "300 mins" */}
                             <p className="text-xs text-white/50 mt-1">~{formatDuration(s.duration)}</p>
                           </button>
                         ))}
                       </div>
+
+                      {/* Length + Color options shown once a service is selected */}
+                      {selectedService && (
+                        <div className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
+
+                          {/* Hair Length — only for applicable styles */}
+                          {!isLengthExcluded(selectedService) && (
+                            <div>
+                              <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Hair Length</p>
+                              <div className="grid grid-cols-3 gap-2">
+                                {(['Mid Back', 'Waist Length', 'Butt Length'] as const).map(len => (
+                                  <button
+                                    key={len}
+                                    onClick={() => setSelectedLength(len)}
+                                    className={cn(
+                                      "py-3 px-2 rounded-2xl border text-xs font-bold transition-all duration-200 text-center",
+                                      selectedLength === len
+                                        ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg"
+                                        : "border-white/10 bg-white/5 text-white/60 hover:border-[#ff0090]/40"
+                                    )}
+                                  >
+                                    {len}
+                                    {len !== 'Mid Back' && (
+                                      <span className="block text-[10px] opacity-70 mt-0.5">
+                                        +{len === 'Waist Length' ? '1h' : '2h'}
+                                      </span>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                              <p className="text-[10px] text-white/30 mt-2 pl-1">
+                                Estimated time: ~{formatDuration(effectiveDuration)}
+                              </p>
+                            </div>
+                          )}
+
+                          {/* Hair Color */}
+                          <div>
+                            <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Braiding Hair Color</p>
+                            <div className="relative">
+                              <select
+                                value={selectedColor}
+                                onChange={e => setSelectedColor(e.target.value)}
+                                className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none text-white appearance-none cursor-pointer pr-10"
+                              >
+                                {HAIR_COLORS.map(c => (
+                                  <option key={c.code} value={c.code}>{c.label}</option>
+                                ))}
+                              </select>
+                              <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-white/40">▼</div>
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => setBookingStep(2)}
+                            className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-2 shadow-lg"
+                          >
+                            Continue to Date & Time
+                            <ArrowLeft size={18} className="rotate-180" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -896,8 +980,8 @@ export default function App() {
                               {timeSlots.map(time => {
                                 // Use parseSlotToDate helper — avoids locale-dependent string parsing
                                 const slotStart = parseSlotToDate(bookingDate, time).getTime();
-                                const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
-                                
+                                const slotEnd = slotStart + effectiveDuration * 60 * 1000;
+
                                 const isBooked = bookedSlots.some(bs => {
                                   const bsStart = new Date(bs.booking_date).getTime();
                                   const bsEnd = bsStart + bs.duration * 60 * 1000;

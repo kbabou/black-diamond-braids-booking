@@ -102,6 +102,8 @@ try { db.exec("ALTER TABLE bookings ADD COLUMN duration INTEGER NOT NULL DEFAULT
 try { db.exec("ALTER TABLE bookings ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP"); } catch (e) {}
 // ADDED: phone number so we can text/call clients for confirmation or details
 try { db.exec("ALTER TABLE bookings ADD COLUMN customer_phone TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN hair_length TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN hair_color TEXT"); } catch (e) {}
 
 // ADDED: Unique index on payment_intent_id to prevent duplicate bookings from page refreshes
 try {
@@ -477,6 +479,8 @@ async function sendConfirmationEmail(booking: {
   serviceName: string;
   date: string;
   isTBD: boolean;
+  hairLength?: string;
+  hairColor?: string;
 }) {
   console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
   if (!gmailTransporter && !resend) {
@@ -487,6 +491,8 @@ async function sendConfirmationEmail(booking: {
   const safeName    = sanitizeString(booking.customerName, 100);
   const safeService = sanitizeString(booking.serviceName, 100);
   const safePhone   = booking.customerPhone ? sanitizeString(booking.customerPhone, 20) : 'Not provided';
+  const safeLength  = booking.hairLength || null;
+  const safeColor   = booking.hairColor || null;
   const formattedDate = new Date(booking.date).toLocaleString('en-US', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
     hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/New_York'
@@ -506,6 +512,8 @@ async function sendConfirmationEmail(booking: {
       <div style="background: #fafafa; padding: 18px; border-radius: 10px; margin: 20px 0; border-left: 4px solid #ff0090;">
         <p style="margin: 6px 0;"><strong>📌 Service:</strong> ${safeService}</p>
         <p style="margin: 6px 0;"><strong>📅 Date & Time:</strong> ${formattedDate} (ET)</p>
+        ${safeLength ? `<p style="margin: 6px 0;"><strong>📏 Hair Length:</strong> ${safeLength}</p>` : ''}
+        ${safeColor ? `<p style="margin: 6px 0;"><strong>🎨 Hair Color:</strong> ${safeColor}</p>` : ''}
         <p style="margin: 6px 0;"><strong>📍 Location:</strong> 123 Example St, Marietta, GA 30067<br/>
           <span style="font-size: 12px; color: #888;">(Private home-based studio — full arrival instructions below)</span>
         </p>
@@ -545,6 +553,8 @@ async function sendConfirmationEmail(booking: {
         <p style="margin: 6px 0;"><strong>Phone:</strong> ${safePhone}</p>
         <p style="margin: 6px 0;"><strong>Service:</strong> ${safeService}</p>
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
+        ${safeLength ? `<p style="margin: 6px 0;"><strong>Hair Length:</strong> ${safeLength}</p>` : ''}
+        ${safeColor ? `<p style="margin: 6px 0;"><strong>Hair Color:</strong> ${safeColor}</p>` : ''}
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${booking.isTBD ? 'No deposit (Custom/TBD style)' : '$30 received ✅'}</p>
       </div>
       <p style="font-size: 12px; color: #999;">This is an automated notification from your Black Diamond Braids booking system.</p>
@@ -1117,7 +1127,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   }
 
   // ADDED: phone is now accepted and stored
-  const { serviceId, customerName, customerEmail, customerPhone, date, userId } = req.body;
+  const { serviceId, customerName, customerEmail, customerPhone, date, userId, hairLength, hairColor } = req.body;
 
   // Comprehensive input validation
   if (!serviceId) return res.status(400).json({ error: "Service is required" });
@@ -1152,8 +1162,8 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           throw new Error("Slot already taken");
         }
         // ADDED: store customer_phone
-        db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-          .run(serviceId, userId || null, sanitizeString(customerName), customerEmail.toLowerCase(), sanitizeString(customerPhone, 20), date, service.duration, 'confirmed');
+        db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, status, hair_length, hair_color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .run(serviceId, userId || null, sanitizeString(customerName), customerEmail.toLowerCase(), sanitizeString(customerPhone, 20), date, service.duration, 'confirmed', hairLength || null, hairColor || null);
       });
 
       checkAndInsert();
@@ -1164,7 +1174,9 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         customerPhone: sanitizeString(customerPhone, 20),
         serviceName: service.name,
         date,
-        isTBD: true
+        isTBD: true,
+        hairLength: hairLength || undefined,
+        hairColor: hairColor || undefined,
       });
 
       io.emit("booking:updated");
@@ -1200,10 +1212,12 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         serviceId: String(serviceId),
         customerName: sanitizeString(customerName),
         customerEmail: customerEmail.toLowerCase(),
-        customerPhone: sanitizeString(customerPhone, 20), // ADDED
+        customerPhone: sanitizeString(customerPhone, 20),
         date: String(date),
         userId: String(userId || ""),
         duration: String(service.duration),
+        hairLength: String(hairLength || ""),
+        hairColor: String(hairColor || ""),
       },
     });
 
@@ -1230,7 +1244,7 @@ app.get("/api/booking-confirm", async (req, res) => {
     const session = await stripe.checkout.sessions.retrieve(session_id);
     if (session.payment_status === "paid") {
       // ADDED: customerPhone extracted from metadata
-      const { serviceId, customerName, customerEmail, customerPhone, date, userId, duration } = session.metadata!;
+      const { serviceId, customerName, customerEmail, customerPhone, date, userId, duration, hairLength, hairColor } = session.metadata!;
       const userIdVal = userId && userId !== "" && userId !== "null" ? Number(userId) : null;
 
       const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
@@ -1246,9 +1260,8 @@ app.get("/api/booking-confirm", async (req, res) => {
             if (!isSlotAvailable(date, serviceDuration, session_id)) {
               throw new Error("Slot already taken");
             }
-            // ADDED: customer_phone stored in booking
-            db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-              .run(serviceId, userIdVal, customerName, customerEmail, customerPhone || null, date, serviceDuration, session.payment_intent as string, 'confirmed');
+            db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, payment_intent_id, status, hair_length, hair_color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+              .run(serviceId, userIdVal, customerName, customerEmail, customerPhone || null, date, serviceDuration, session.payment_intent as string, 'confirmed', hairLength || null, hairColor || null);
           });
 
           checkAndInsert();
@@ -1259,10 +1272,12 @@ app.get("/api/booking-confirm", async (req, res) => {
           sendConfirmationEmail({
             customerName,
             customerEmail,
-            customerPhone: customerPhone || undefined, // ADDED
+            customerPhone: customerPhone || undefined,
             serviceName: service?.name || 'Hair Service',
             date,
-            isTBD: false
+            isTBD: false,
+            hairLength: hairLength || undefined,
+            hairColor: hairColor || undefined,
           });
         } catch (err: any) {
           if (err.message === "Slot already taken") {
@@ -1310,8 +1325,7 @@ app.post("/api/stripe-webhook", async (req, res) => {
     const session = event.data.object as Stripe.Checkout.Session;
 
     if (session.payment_status === 'paid' && session.metadata) {
-      // ADDED: customerPhone from metadata
-      const { serviceId, customerName, customerEmail, customerPhone, date, userId, duration } = session.metadata;
+      const { serviceId, customerName, customerEmail, customerPhone, date, userId, duration, hairLength, hairColor } = session.metadata;
       const userIdVal = userId && userId !== "" && userId !== "null" ? Number(userId) : null;
       const serviceDuration = duration ? Number(duration) : 60;
 
@@ -1321,19 +1335,20 @@ app.post("/api/stripe-webhook", async (req, res) => {
         try {
           const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
 
-          // ADDED: customer_phone stored in booking
-          db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .run(serviceId, userIdVal, customerName, customerEmail, customerPhone || null, date, serviceDuration, session.payment_intent as string, 'confirmed');
+          db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, payment_intent_id, status, hair_length, hair_color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(serviceId, userIdVal, customerName, customerEmail, customerPhone || null, date, serviceDuration, session.payment_intent as string, 'confirmed', hairLength || null, hairColor || null);
 
           db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session.id);
 
           sendConfirmationEmail({
             customerName,
             customerEmail,
-            customerPhone: customerPhone || undefined, // ADDED
+            customerPhone: customerPhone || undefined,
             serviceName: service?.name || 'Hair Service',
             date,
-            isTBD: false
+            isTBD: false,
+            hairLength: hairLength || undefined,
+            hairColor: hairColor || undefined,
           });
 
           io.emit("booking:updated");
