@@ -105,6 +105,17 @@ try { db.exec("ALTER TABLE bookings ADD COLUMN customer_phone TEXT"); } catch (e
 try { db.exec("ALTER TABLE bookings ADD COLUMN hair_length TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN hair_color TEXT"); } catch (e) {}
 
+// Blocked slots table — admin can block times for phone/walk-in bookings
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS blocked_slots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_date TEXT NOT NULL,
+    duration INTEGER NOT NULL DEFAULT 60,
+    label TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+} catch (e) {}
+
 // ADDED: Unique index on payment_intent_id to prevent duplicate bookings from page refreshes
 try {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_payment_intent ON bookings(payment_intent_id) WHERE payment_intent_id IS NOT NULL");
@@ -325,8 +336,9 @@ const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KE
 
 // Studio inbox — receives admin copy of every booking
 const STUDIO_EMAIL = process.env.STUDIO_EMAIL || "studio@example.com";
-// Flat deposit amount in cents ($30)
-const DEPOSIT_AMOUNT_CENTS = 3000;
+// Deposit = $31.20 — studio nets ~$30 after Stripe fee (2.9% + $0.30)
+// Formula: charge = (30 + 0.30) / (1 - 0.029) ≈ $31.20
+const DEPOSIT_AMOUNT_CENTS = 3120;
 
 // ── Gmail SMTP transporter (FREE — no domain needed) ──────────
 // Uses studio@example.com as the sender.
@@ -522,7 +534,7 @@ async function sendConfirmationEmail(booking: {
       ${booking.isTBD ? `
         <p style="color: #666; font-style: italic;">📝 Since you selected a custom style, we will reach out to you soon to discuss the details and confirm the final price.</p>
       ` : `
-        <p>✅ Your <strong>$30 deposit</strong> has been received and is <strong>non-refundable</strong>. The remaining balance is due at the time of your appointment.</p>
+        <p>✅ Your <strong>$31.20 deposit</strong> has been received and is <strong>non-refundable</strong>. The remaining balance is due at the time of your appointment.</p>
       `}
 
       <div style="background: #fff8e1; padding: 16px; border-radius: 10px; margin: 20px 0; border: 1px solid #ffe082;">
@@ -714,7 +726,16 @@ function isSlotAvailable(dateStr: string, durationMins: number, excludeSessionId
   }
 
   const holdOverlaps = db.prepare(holdQuery).all(...holdParams);
-  return holdOverlaps.length === 0;
+  if (holdOverlaps.length > 0) return false;
+
+  // Check admin-blocked slots
+  const blockedOverlaps = db.prepare(`
+    SELECT id FROM blocked_slots
+    WHERE CAST(strftime('%s', booking_date) AS INTEGER) < ?
+    AND CAST(strftime('%s', booking_date, '+' || duration || ' minutes') AS INTEGER) > ?
+  `).all(Math.floor(requestedEnd / 1000), Math.floor(requestedStart / 1000));
+
+  return blockedOverlaps.length === 0;
 }
 
 // ──────────────────────────────────────────────────
@@ -901,12 +922,13 @@ app.get("/api/settings", (req, res) => {
   res.json(result);
 });
 
-// ADDED: Booked slots now includes temporary holds so other users see them as unavailable
+// Booked slots includes: confirmed bookings, temporary checkout holds, and admin-blocked slots
 app.get("/api/booked-slots", (req, res) => {
   cleanExpiredHolds();
   const bookings = db.prepare("SELECT booking_date, duration FROM bookings WHERE status != 'cancelled'").all() as any[];
   const holds = db.prepare("SELECT booking_date, duration FROM slot_holds WHERE expires_at > datetime('now')").all() as any[];
-  res.json([...bookings, ...holds]);
+  const blocked = db.prepare("SELECT booking_date, duration FROM blocked_slots").all() as any[];
+  res.json([...bookings, ...holds, ...blocked]);
 });
 
 // ──────────────────────────────────────────────────
@@ -1077,6 +1099,32 @@ app.post("/api/admin/bookings/:id/extend", authenticateAdmin, (req, res) => {
   io.emit("booking:updated");
   console.log(`[Admin] Extended booking #${req.params.id} by ${extraMinutes}min → total ${newDuration}min`);
   res.json({ success: true, newDuration });
+});
+
+// ── Admin: Blocked Slots ──────────────────────────────────────
+app.get("/api/admin/blocked-slots", authenticateAdmin, (req, res) => {
+  const slots = db.prepare("SELECT * FROM blocked_slots ORDER BY booking_date DESC").all();
+  res.json(slots);
+});
+
+app.post("/api/admin/blocked-slots", authenticateAdmin, (req, res) => {
+  const { booking_date, duration, label } = req.body;
+  if (!booking_date || typeof booking_date !== 'string') return res.status(400).json({ error: "Date required" });
+  if (isNaN(new Date(booking_date).getTime())) return res.status(400).json({ error: "Invalid date format" });
+  if (typeof duration !== 'number' || duration < 15 || duration > 1440) return res.status(400).json({ error: "Duration must be 15–1440 minutes" });
+
+  const result = db.prepare("INSERT INTO blocked_slots (booking_date, duration, label) VALUES (?, ?, ?)")
+    .run(booking_date, duration, sanitizeString(label || '', 200));
+  io.emit("booking:updated");
+  res.json({ id: result.lastInsertRowid });
+});
+
+app.delete("/api/admin/blocked-slots/:id", authenticateAdmin, (req, res) => {
+  const existing = db.prepare("SELECT id FROM blocked_slots WHERE id = ?").get(req.params.id);
+  if (!existing) return res.status(404).json({ error: "Blocked slot not found" });
+  db.prepare("DELETE FROM blocked_slots WHERE id = ?").run(req.params.id);
+  io.emit("booking:updated");
+  res.json({ success: true });
 });
 
 app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {

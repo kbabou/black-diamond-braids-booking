@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AdminPanel } from './components/AdminPanel';
 import { cn } from './lib/utils';
@@ -321,6 +321,16 @@ export default function App() {
   };
 
   const [bookingError, setBookingError] = useState('');
+  const lengthColorRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll to the length/color options when a service is selected
+  useEffect(() => {
+    if (selectedService && bookingStep === 1) {
+      setTimeout(() => {
+        lengthColorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 100);
+    }
+  }, [selectedService]);
 
   const HAIR_COLORS = [
     { code: '1B', label: '1B – Natural Black' },
@@ -838,7 +848,7 @@ export default function App() {
                   </div>
                   {/* UPDATED: $30 flat deposit + non-refundable notice */}
                   <div className="text-xs text-white/40 leading-relaxed space-y-1">
-                    <p>A <strong className="text-white">$30 flat deposit</strong> is required to secure your booking. The remaining balance is due at the time of service.</p>
+                    <p>A <strong className="text-white">$31.20 deposit</strong> is required to secure your booking (includes card processing fee). The remaining balance is due at the time of service.</p>
                     <p className="text-amber-400/60 font-semibold">⚠ Deposits are non-refundable.</p>
                   </div>
                 </div>
@@ -880,7 +890,7 @@ export default function App() {
 
                       {/* Length + Color options shown once a service is selected */}
                       {selectedService && (
-                        <div className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
+                        <div ref={lengthColorRef} className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
 
                           {/* Hair Length — only for applicable styles */}
                           {!isLengthExcluded(selectedService) && (
@@ -1102,12 +1112,11 @@ export default function App() {
                                 <span className="text-sm font-medium text-white">Starting Total</span>
                                 <span className="font-bold text-white">{formatPrice(selectedService!.price)}</span>
                               </div>
-                              {/* CHANGED: flat $30 deposit instead of 20% */}
                               <div className="flex justify-between items-center text-[#ff0090]">
-                                <span className="text-sm font-bold">Deposit Due Now (flat)</span>
-                                <span className="font-bold text-lg">$30</span>
+                                <span className="text-sm font-bold">Deposit Due Now</span>
+                                <span className="font-bold text-lg">$31.20</span>
                               </div>
-                              <p className="text-[10px] text-white/30 mt-1">Remaining balance due at appointment.</p>
+                              <p className="text-[10px] text-white/30 mt-1">Includes card processing fee. Remaining balance due at appointment.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
@@ -1120,7 +1129,7 @@ export default function App() {
                         <div className="flex items-start gap-2 pt-2 border-t border-white/5">
                           <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
                           <p className="text-[11px] text-amber-400/80 leading-relaxed">
-                            <span className="font-bold text-amber-400">Deposit Policy:</span> All deposits are{' '}
+                            <span className="font-bold text-amber-400">Deposit Policy:</span> The $31.20 deposit (includes processing fee) is{' '}
                             <span className="font-bold">non-refundable</span>. By proceeding, you acknowledge and agree
                             to this policy. Please ensure your selected date and time are correct before booking.
                             The remaining balance is due at the time of your appointment.
