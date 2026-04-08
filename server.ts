@@ -1040,6 +1040,15 @@ app.get("/api/config", (req, res) => {
   });
 });
 
+app.get("/api/health", (_req, res) => {
+  res.json({
+    ok: true,
+    uptimeSeconds: Math.round(process.uptime()),
+    environment: process.env.NODE_ENV || "development",
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.get("/api/settings", (req, res) => {
   const settings = db.prepare("SELECT * FROM settings").all();
   const result: any = {};
