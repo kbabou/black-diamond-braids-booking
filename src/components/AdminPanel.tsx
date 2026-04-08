@@ -282,6 +282,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
+        data-testid="admin-panel"
         className="relative w-full max-w-6xl bg-[#111] rounded-[28px] sm:rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col h-[92vh] sm:h-[85vh]"
       >
         {/* Mobile: top nav bar. Desktop: left sidebar via flex-row */}
@@ -308,6 +309,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as any)}
+                  data-testid={`admin-tab-${tab.id}`}
                   className={cn(
                     "flex items-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold transition-all duration-300 whitespace-nowrap shrink-0",
                     activeTab === tab.id
@@ -356,7 +358,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                     <div className="text-center py-16 text-white/30 text-sm">No bookings yet.</div>
                   )}
                   {bookings.map(booking => (
-                    <div key={booking.id} className="p-4 sm:p-6 rounded-3xl bg-white/5 border border-white/5 flex flex-col sm:flex-row justify-between gap-4 sm:gap-6">
+                    <div key={booking.id} data-testid="admin-booking-card" className="p-4 sm:p-6 rounded-3xl bg-white/5 border border-white/5 flex flex-col sm:flex-row justify-between gap-4 sm:gap-6">
                       <div className="flex items-start gap-4">
                         <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/40 shrink-0 mt-0.5">
                           <Calendar size={18} />
@@ -420,6 +422,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                         <select
                           value={booking.status}
                           onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
+                          data-testid="admin-booking-status"
                           className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#ff0090] w-full sm:w-auto"
                         >
                           <option value="pending">Pending</option>

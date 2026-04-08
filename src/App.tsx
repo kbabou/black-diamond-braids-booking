@@ -80,6 +80,7 @@ export default function App() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false); // Privacy policy modal
   const [googleClientId, setGoogleClientId] = useState('');
+  const googleButtonRef = useRef<HTMLDivElement>(null);
 
   // Auth & Data Fetching
   const fetchUser = async () => {
@@ -191,11 +192,21 @@ export default function App() {
     if (urlChecked) return;
     const params = new URLSearchParams(window.location.search);
     const sessionId = params.get('session_id');
+    const booking = params.get('booking');
     const direct = params.get('direct');
 
-    if (direct === 'true') {
+    if (booking === 'requested' || direct === 'true') {
       setSuccessMode('requested');
       setShowSuccessModal(true);
+      fetchBookedSlots();
+      fetchMyBookings();
+      window.history.replaceState({}, '', window.location.pathname);
+      setUrlChecked(true);
+    } else if (booking === 'confirmed') {
+      setSuccessMode('confirmed');
+      setShowSuccessModal(true);
+      fetchBookedSlots();
+      fetchMyBookings();
       window.history.replaceState({}, '', window.location.pathname);
       setUrlChecked(true);
     } else if (sessionId) {
@@ -223,15 +234,20 @@ export default function App() {
 
   // Google Login Init
   useEffect(() => {
-    if (isAuthModalOpen && (window as any).google && googleClientId) {
-      (window as any).google.accounts.id.initialize({
+    const google = (window as any).google;
+    const buttonContainer = googleButtonRef.current;
+
+    if (isAuthModalOpen && google && googleClientId && buttonContainer) {
+      google.accounts.id.initialize({
         client_id: googleClientId,
         callback: handleGoogleLogin
       });
-      (window as any).google.accounts.id.renderButton(
-        document.getElementById("google-login-btn"),
-        { theme: "outline", size: "large", width: "100%" }
-      );
+      buttonContainer.innerHTML = '';
+      google.accounts.id.renderButton(buttonContainer, {
+        theme: 'outline',
+        size: 'large',
+        width: String(Math.min(Math.max(buttonContainer.clientWidth, 280), 360)),
+      });
     }
   }, [isAuthModalOpen, googleClientId]);
 
@@ -362,6 +378,24 @@ export default function App() {
   ];
 
   const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
+  const now = Date.now();
+  const upcomingBookings = useMemo(() => {
+    return myBookings
+      .filter((booking) => {
+        const bookingEnd = new Date(booking.booking_date).getTime() + booking.duration * 60 * 1000;
+        return booking.status !== 'cancelled' && booking.status !== 'completed' && bookingEnd >= now;
+      })
+      .sort((a, b) => new Date(a.booking_date).getTime() - new Date(b.booking_date).getTime());
+  }, [myBookings, now]);
+
+  const bookingHistory = useMemo(() => {
+    return myBookings
+      .filter((booking) => {
+        const bookingEnd = new Date(booking.booking_date).getTime() + booking.duration * 60 * 1000;
+        return booking.status === 'cancelled' || booking.status === 'completed' || bookingEnd < now;
+      })
+      .sort((a, b) => new Date(b.booking_date).getTime() - new Date(a.booking_date).getTime());
+  }, [myBookings, now]);
 
   useEffect(() => {
     setSelectedTime(null);
@@ -540,6 +574,7 @@ export default function App() {
               {user?.isAdmin && (
                 <button
                   onClick={() => setIsAdminOpen(true)}
+                  data-testid="open-admin"
                   className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090] text-white text-sm font-bold hover:bg-[#ff33a3] hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 shadow-lg shadow-[#ff0090]/20"
                 >
                   <Settings size={16} />
@@ -550,6 +585,7 @@ export default function App() {
               {user ? (
                 <button 
                   onClick={() => setIsDashboardOpen(true)}
+                  data-testid="open-account"
                   className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
                 >
                   <User size={16} />
@@ -569,6 +605,7 @@ export default function App() {
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
+                data-testid="open-booking"
                 className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-lg hover:shadow-[#ff0090]/40"
               >
                 Book Now
@@ -651,6 +688,7 @@ export default function App() {
                     setIsMenuOpen(false);
                     setIsAdminOpen(true);
                   }}
+                  data-testid="open-admin-mobile"
                   className="w-full py-4 rounded-2xl bg-[#ff0090] text-white text-xl font-bold flex items-center justify-center gap-3 hover:bg-[#ff33a3] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20"
                 >
                   <Settings size={24} />
@@ -664,6 +702,7 @@ export default function App() {
                     setIsMenuOpen(false);
                     setIsDashboardOpen(true);
                   }}
+                  data-testid="open-account-mobile"
                   className="w-full py-5 rounded-2xl border border-white/10 text-white text-xl font-bold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-3"
                 >
                   <User size={24} />
@@ -687,6 +726,7 @@ export default function App() {
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
+                data-testid="open-booking-mobile"
                 className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
               >
                 Book Now
@@ -836,6 +876,7 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              data-testid="booking-modal"
               className="relative w-full max-w-2xl bg-[#151515] rounded-[32px] sm:rounded-[40px] shadow-2xl overflow-hidden border border-white/10 max-h-[90vh] flex flex-col"
             >
               <div className="flex flex-col md:flex-row h-full overflow-hidden">
@@ -882,6 +923,7 @@ export default function App() {
                           <button
                             key={s.id}
                             onClick={() => setSelectedService(s)}
+                            data-testid={`booking-service-${s.id}`}
                             className={cn(
                               "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
                               selectedService?.id === s.id
@@ -913,6 +955,7 @@ export default function App() {
                                   <button
                                     key={len}
                                     onClick={() => setSelectedLength(len)}
+                                    data-testid={`booking-length-${len.toLowerCase().replace(/\s+/g, '-')}`}
                                     className={cn(
                                       "py-3 px-2 rounded-2xl border text-xs font-bold transition-all duration-200 text-center",
                                       selectedLength === len
@@ -954,6 +997,7 @@ export default function App() {
 
                           <button
                             onClick={() => setBookingStep(2)}
+                            data-testid="booking-continue-service"
                             className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-2 shadow-lg"
                           >
                             Continue to Date & Time
@@ -969,6 +1013,7 @@ export default function App() {
                       <div className="flex items-center gap-3">
                         <button 
                           onClick={() => setBookingStep(1)}
+                          data-testid="booking-back-to-service"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                         >
                           <ArrowLeft size={20} />
@@ -981,6 +1026,9 @@ export default function App() {
                             selected={bookingDate}
                             onChange={(date) => setBookingDate(date)}
                             inline
+                            renderDayContents={(day, date) => (
+                              <span data-testid={date ? `booking-day-${format(date, 'yyyy-MM-dd')}` : undefined}>{day}</span>
+                            )}
                             minDate={new Date()}
                             dateFormat="MMMM d, yyyy"
                             showMonthDropdown={false}
@@ -1017,6 +1065,7 @@ export default function App() {
                                     key={time}
                                     disabled={isBooked}
                                     onClick={() => setSelectedTime(time)}
+                                    data-testid={`booking-time-${format(parseSlotToDate(bookingDate, time), 'HH-mm')}`}
                                     className={cn(
                                       "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-300 hover:scale-[1.05] active:scale-[0.95]",
                                       selectedTime === time
@@ -1037,6 +1086,7 @@ export default function App() {
                       <button 
                         disabled={!bookingDate || !selectedTime}
                         onClick={() => setBookingStep(3)}
+                        data-testid="booking-continue-date"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 mt-4 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
                       >
                         Continue
@@ -1049,6 +1099,7 @@ export default function App() {
                       <div className="flex items-center gap-3">
                         <button 
                           onClick={() => setBookingStep(2)}
+                          data-testid="booking-back-to-date"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                         >
                           <ArrowLeft size={20} />
@@ -1062,6 +1113,7 @@ export default function App() {
                             type="text"
                             value={customerName}
                             onChange={(e) => setCustomerName(e.target.value)}
+                            data-testid="booking-name"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="Jane Doe"
                             autoComplete="name"
@@ -1073,6 +1125,7 @@ export default function App() {
                             type="email"
                             value={customerEmail}
                             onChange={(e) => setCustomerEmail(e.target.value)}
+                            data-testid="booking-email"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="jane@example.com"
                             autoComplete="email"
@@ -1085,6 +1138,7 @@ export default function App() {
                             type="tel"
                             value={customerPhone}
                             onChange={(e) => setCustomerPhone(e.target.value)}
+                            data-testid="booking-phone"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="(404) 555-0123"
                             autoComplete="tel"
@@ -1159,6 +1213,7 @@ export default function App() {
                       <button
                         onClick={handleBooking}
                         disabled={isBookingLoading || !customerName.trim() || !customerEmail.trim() || !customerPhone.trim()}
+                        data-testid="booking-submit"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                       >
                         {isBookingLoading ? (
@@ -1509,7 +1564,13 @@ export default function App() {
               </div>
 
               <div className="space-y-6">
-                <div id="google-login-btn" className="w-full"></div>
+                <div className="flex justify-center">
+                  <div
+                    id="google-login-btn"
+                    ref={googleButtonRef}
+                    className="w-full max-w-[360px] min-h-[44px] flex justify-center"
+                  />
+                </div>
                 
                 <div className="relative">
                   <div className="absolute inset-0 flex items-center">
@@ -1580,6 +1641,7 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              data-testid="account-modal"
               className="relative w-full max-w-4xl bg-[#151515] rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
             >
               <div className="p-8 border-b border-white/5 flex justify-between items-center bg-black/20">
@@ -1627,11 +1689,12 @@ export default function App() {
                   Upcoming Appointments
                 </h4>
 
-                {myBookings.length > 0 ? (
+                {upcomingBookings.length > 0 ? (
                   <div className="grid gap-4">
-                    {myBookings.map(booking => (
+                    {upcomingBookings.map(booking => (
                       <div 
                         key={booking.id}
+                        data-testid="account-booking-card"
                         className="p-6 rounded-3xl bg-black/40 border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6"
                       >
                         <div className="flex items-center gap-6">
@@ -1668,7 +1731,7 @@ export default function App() {
                             booking.status === 'confirmed' ? "bg-emerald-500/10 text-emerald-500" :
                             booking.status === 'cancelled' ? "bg-red-500/10 text-red-500" :
                             "bg-amber-500/10 text-amber-500"
-                          )}>
+                          )} data-testid="account-booking-status">
                             {booking.status}
                           </span>
                           {(booking.status === 'confirmed' || booking.status === 'pending') && (
@@ -1688,7 +1751,7 @@ export default function App() {
                     <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-6">
                       <Calendar size={32} className="text-white/20" />
                     </div>
-                    <p className="text-white/40 font-medium">No appointments found</p>
+                    <p className="text-white/40 font-medium">No upcoming appointments</p>
                     <button 
                       onClick={() => {
                         setIsDashboardOpen(false);
@@ -1698,6 +1761,63 @@ export default function App() {
                     >
                       Book your first session
                     </button>
+                  </div>
+                )}
+
+                {bookingHistory.length > 0 && (
+                  <div className="mt-10">
+                    <h4 className="text-lg font-bold mb-6 flex items-center gap-2">
+                      <Clock size={20} className="text-white/40" />
+                      Past & Closed Appointments
+                    </h4>
+                    <div className="grid gap-4">
+                      {bookingHistory.map(booking => (
+                        <div
+                          key={booking.id}
+                          data-testid="account-booking-history-card"
+                          className="p-6 rounded-3xl bg-black/20 border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6"
+                        >
+                          <div className="flex items-center gap-6">
+                            <div className="w-14 h-14 rounded-2xl bg-white/5 flex items-center justify-center text-white/30 shrink-0">
+                              <Scissors size={28} />
+                            </div>
+                            <div>
+                              <h5 className="font-bold text-white text-lg">{booking.service_name}</h5>
+                              <div className="flex flex-wrap gap-4 mt-1">
+                                <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                  <Calendar size={12} />
+                                  {new Date(booking.booking_date).toLocaleString('en-US', {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    year: 'numeric',
+                                    hour: 'numeric',
+                                    minute: '2-digit'
+                                  })}
+                                </span>
+                                <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                  <Clock size={12} />
+                                  {(() => {
+                                    const h = Math.floor(booking.duration / 60);
+                                    const m = booking.duration % 60;
+                                    return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+                                  })()}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <span className={cn(
+                            "px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest",
+                            booking.status === 'completed'
+                              ? "bg-white/10 text-white/60"
+                              : booking.status === 'cancelled'
+                                ? "bg-red-500/10 text-red-500"
+                                : "bg-white/10 text-white/50"
+                          )} data-testid="account-booking-history-status">
+                            {booking.status === 'confirmed' || booking.status === 'pending' ? 'past' : booking.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1804,6 +1924,7 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              data-testid="booking-success-modal"
               className="relative w-full max-w-md bg-[#151515] rounded-[40px] p-10 text-center border border-white/10 shadow-2xl"
             >
               <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-8">

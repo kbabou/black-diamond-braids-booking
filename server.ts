@@ -339,6 +339,7 @@ app.use(cookieParser());
 const PORT = Number(process.env.PORT) || 3000;
 const APP_URL = process.env.APP_URL || `http://localhost:${PORT}`;
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+const E2E_TEST_MODE = process.env.E2E_TEST_MODE === "1";
 
 // CHANGED: Warn loudly if using fallback JWT secret in production
 const JWT_SECRET = process.env.JWT_SECRET || (() => {
@@ -817,6 +818,32 @@ function isSlotAvailable(
   return !hasScheduleConflict(dateStr, durationMins, options);
 }
 
+function upsertUserByEmail(email: string, name?: string | null) {
+  const normalizedEmail = email.toLowerCase();
+  let user = db.prepare("SELECT * FROM users WHERE email = ?").get(normalizedEmail) as any;
+
+  if (!user) {
+    const result = db.prepare("INSERT INTO users (email, name) VALUES (?, ?)").run(normalizedEmail, name || null);
+    user = { id: result.lastInsertRowid, email: normalizedEmail, name: name || null };
+  } else if (name && user.name !== name) {
+    db.prepare("UPDATE users SET name = ? WHERE id = ?").run(name, user.id);
+    user = { ...user, name };
+  }
+
+  return user;
+}
+
+function resetE2ETestData() {
+  const tables = ["bookings", "slot_holds", "blocked_slots", "magic_links", "users"];
+  const reset = db.transaction(() => {
+    for (const table of tables) {
+      db.prepare(`DELETE FROM ${table}`).run();
+    }
+    db.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${tables.map(() => '?').join(', ')})`).run(...tables);
+  });
+  reset();
+}
+
 // ──────────────────────────────────────────────────
 // Auth Routes
 // ──────────────────────────────────────────────────
@@ -927,6 +954,25 @@ app.post("/api/auth/logout", (req, res) => {
   res.clearCookie("auth_token", { path: "/" });
   res.json({ success: true });
 });
+
+if (E2E_TEST_MODE) {
+  app.post("/api/test/reset", (_req, res) => {
+    resetE2ETestData();
+    res.json({ success: true });
+  });
+
+  app.get("/api/test/login", (req, res) => {
+    const role = req.query.role === 'admin' ? 'admin' : 'customer';
+    const fallbackEmail = role === 'admin' ? ADMIN_EMAILS[0] : 'customer@example.com';
+    const email = sanitizeString(String(req.query.email || fallbackEmail), 254).toLowerCase();
+    const name = sanitizeString(String(req.query.name || (role === 'admin' ? 'Salon Admin' : 'Salon Customer')), 120);
+
+    const user = upsertUserByEmail(email, name);
+    const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
+    setAuthCookie(res, authToken);
+    res.redirect(typeof req.query.redirect === 'string' ? req.query.redirect : '/');
+  });
+}
 
 // ──────────────────────────────────────────────────
 // User Booking Routes
@@ -1351,10 +1397,6 @@ function insertBookingRecord({
 }
 
 app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, res) => {
-  if (!stripe) {
-    return res.status(500).json({ error: "Stripe not configured. Please set STRIPE_SECRET_KEY." });
-  }
-
   const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor } = req.body;
   const parsedServiceId = Number(serviceId);
   const safeCustomerName = sanitizeString(customerName, 120);
@@ -1440,10 +1482,46 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
       });
 
       io.emit("booking:updated");
-      return res.json({ success: true, url: `${APP_URL}/?direct=true` });
+      return res.json({ success: true, url: `${APP_URL}/?booking=requested` });
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
     }
+  }
+
+  if (E2E_TEST_MODE) {
+    try {
+      const paymentIntentId = `e2e-${crypto.randomUUID()}`;
+      const checkAndInsert = db.transaction(() => {
+        if (!isSlotAvailable(date, effectiveDuration)) {
+          throw new Error("Slot already taken");
+        }
+        insertBookingRecord({
+          service,
+          serviceId: parsedServiceId,
+          userId: bookingUserId,
+          customerName: safeCustomerName,
+          customerEmail: bookingEmail,
+          customerPhone: safeCustomerPhone,
+          date,
+          duration: effectiveDuration,
+          paymentIntentId,
+          status: 'confirmed',
+          hairLength: normalizedHairLength,
+          hairColor: safeHairColor,
+        });
+      });
+
+      checkAndInsert();
+      io.emit("booking:updated");
+
+      return res.json({ success: true, url: `${APP_URL}/?booking=confirmed` });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+
+  if (!stripe) {
+    return res.status(500).json({ error: "Stripe not configured. Please set STRIPE_SECRET_KEY." });
   }
 
   try {
