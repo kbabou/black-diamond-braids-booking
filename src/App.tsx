@@ -29,6 +29,11 @@ import { format } from 'date-fns';
 import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
+import {
+  getEffectiveDurationMinutes,
+  normalizeHairLengthSelection,
+  serviceSupportsHairLength,
+} from './shared/bookingRules';
 
 const socket = io();
 
@@ -59,6 +64,7 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [successMode, setSuccessMode] = useState<'confirmed' | 'requested'>('confirmed');
   const [user, setUser] = useState<any>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -145,6 +151,15 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
+    if (user?.email) {
+      setCustomerEmail((current) => current || user.email);
+    }
+    if (user?.name) {
+      setCustomerName((current) => current || user.name);
+    }
+  }, [user]);
+
+  useEffect(() => {
     socket.on('booking:updated', () => {
       fetchBookedSlots();
       if (user) fetchMyBookings();
@@ -179,6 +194,7 @@ export default function App() {
     const direct = params.get('direct');
 
     if (direct === 'true') {
+      setSuccessMode('requested');
       setShowSuccessModal(true);
       window.history.replaceState({}, '', window.location.pathname);
       setUrlChecked(true);
@@ -188,6 +204,7 @@ export default function App() {
         .then(res => res.json())
         .then(data => {
           if (data.success) {
+            setSuccessMode('confirmed');
             setShowSuccessModal(true);
             fetchBookedSlots();
             fetchMyBookings();
@@ -344,15 +361,11 @@ export default function App() {
     { code: '33',  label: '33 – Burgundy' },
   ];
 
-  // Services that don't need length/color options
-  const isLengthExcluded = (s: Service | null) => {
-    if (!s) return true;
-    const n = (s.name + ' ' + (s.category || '')).toLowerCase();
-    return ['bob', 'men', 'kid', 'child', 'boy', 'girl'].some(kw => n.includes(kw));
-  };
+  const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
 
-  const lengthExtraMinutes: Record<string, number> = { 'Mid Back': 0, 'Waist Length': 60, 'Butt Length': 120 };
-  const effectiveDuration = (selectedService?.duration || 60) + (!isLengthExcluded(selectedService) ? (lengthExtraMinutes[selectedLength] || 0) : 0);
+  useEffect(() => {
+    setSelectedTime(null);
+  }, [bookingDate, selectedService?.id, selectedLength]);
 
   const handleBooking = async () => {
     setBookingError('');
@@ -398,8 +411,7 @@ export default function App() {
           customerEmail: customerEmail.trim().toLowerCase(),
           customerPhone: trimmedPhone,
           date: isoDate,
-          userId: user?.id || null,
-          hairLength: !isLengthExcluded(selectedService) ? selectedLength : undefined,
+          hairLength: normalizeHairLengthSelection(selectedService, selectedLength) || undefined,
           hairColor: selectedColor,
         }),
       });
@@ -469,7 +481,7 @@ export default function App() {
     const now = new Date();
     const slots: string[] = [];
     // ADDED: service duration in ms — slots where service would exceed closing time are excluded
-    const serviceDurationMs = (selectedService?.duration || 60) * 60 * 1000;
+    const serviceDurationMs = effectiveDuration * 60 * 1000;
 
     while (slotBase < slotEnd) {
       const slotFinishTime = slotBase.getTime() + serviceDurationMs;
@@ -483,7 +495,7 @@ export default function App() {
       slotBase.setHours(slotBase.getHours() + 1);
     }
     return slots;
-  }, [bookingDate, settings]);
+  }, [bookingDate, effectiveDuration, settings]);
 
   // ADDED: Show loading spinner while initial data loads
   if (isInitialLoading) {
@@ -816,7 +828,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setBookingStep(1); }}
+              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -856,7 +868,7 @@ export default function App() {
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                   <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setBookingStep(1); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
@@ -893,7 +905,7 @@ export default function App() {
                         <div ref={lengthColorRef} className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
 
                           {/* Hair Length — only for applicable styles */}
-                          {!isLengthExcluded(selectedService) && (
+                          {serviceSupportsHairLength(selectedService) && (
                             <div>
                               <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Hair Length</p>
                               <div className="grid grid-cols-3 gap-2">
@@ -1659,7 +1671,7 @@ export default function App() {
                           )}>
                             {booking.status}
                           </span>
-                          {booking.status === 'confirmed' && (
+                          {(booking.status === 'confirmed' || booking.status === 'pending') && (
                             <button 
                               onClick={() => cancelBooking(booking.id)}
                               className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 ml-auto sm:ml-0"
@@ -1797,9 +1809,13 @@ export default function App() {
               <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-8">
                 <CheckCircle2 size={40} className="text-emerald-500" />
               </div>
-              <h3 className="text-3xl font-serif font-medium mb-4">Booking Confirmed!</h3>
+              <h3 className="text-3xl font-serif font-medium mb-4">
+                {successMode === 'requested' ? 'Request Received!' : 'Booking Confirmed!'}
+              </h3>
               <p className="text-white/60 mb-8 leading-relaxed">
-                Thank you for choosing Black Diamond Braids. We've received your request and will contact you shortly with the final details.
+                {successMode === 'requested'
+                  ? "We've received your consultation request and will contact you shortly to confirm the final details."
+                  : "Your deposit was received and your appointment is now confirmed. Check your email for the appointment details and policy reminders."}
               </p>
               <button 
                 onClick={() => setShowSuccessModal(false)}

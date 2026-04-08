@@ -101,7 +101,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status })
       });
-      if (res.ok) fetchData();
+      if (res.ok) {
+        fetchData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to update booking' }));
+        alert(data.error || 'Failed to update booking');
+      }
     } catch (err) {
       alert("Failed to update booking");
     }
@@ -137,6 +142,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
         fetchData();
         onRefreshData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to add service' }));
+        alert(data.error || 'Failed to add service');
       }
     } catch (err) {
       alert("Failed to add service");
@@ -154,6 +162,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         setEditingService(null);
         fetchData();
         onRefreshData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to update service' }));
+        alert(data.error || 'Failed to update service');
       }
     } catch (err) {
       alert("Failed to update service");
@@ -167,6 +178,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       if (res.ok) {
         fetchData();
         onRefreshData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to delete service' }));
+        alert(data.error || 'Failed to delete service');
       }
     } catch (err) {
       alert("Failed to delete service");
