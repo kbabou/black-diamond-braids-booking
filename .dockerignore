@@ -3,5 +3,3 @@ dist
 .env
 *.db
 .git
-.gitignore
-README.md

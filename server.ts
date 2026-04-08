@@ -14,6 +14,19 @@ import { OAuth2Client } from "google-auth-library";
 import crypto from "crypto";
 import http from "http";
 import { Server } from "socket.io";
+import {
+  DEPOSIT_AMOUNT_CENTS,
+  getEffectiveDurationMinutes,
+  isServicePriceCompatibleWithDeposit,
+  normalizeBusinessHours,
+  normalizeHairLengthSelection,
+  SALON_TIMEZONE,
+  serviceSupportsHairLength,
+} from "./src/shared/bookingRules";
+
+if (!process.env.TZ) {
+  process.env.TZ = SALON_TIMEZONE;
+}
 
 // Force IPv4 resolution globally to prevent ENETUNREACH errors on IPv6-enabled networks like Render
 if (dns.setDefaultResultOrder) {
@@ -75,6 +88,8 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     service_id INTEGER,
     user_id INTEGER,
+    service_name_snapshot TEXT,
+    service_price_snapshot INTEGER,
     customer_name TEXT NOT NULL,
     customer_email TEXT NOT NULL,
     booking_date TEXT NOT NULL,
@@ -102,6 +117,21 @@ try { db.exec("ALTER TABLE bookings ADD COLUMN duration INTEGER NOT NULL DEFAULT
 try { db.exec("ALTER TABLE bookings ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP"); } catch (e) {}
 // ADDED: phone number so we can text/call clients for confirmation or details
 try { db.exec("ALTER TABLE bookings ADD COLUMN customer_phone TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN hair_length TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN hair_color TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN service_name_snapshot TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN service_price_snapshot INTEGER"); } catch (e) {}
+
+// Blocked slots table — admin can block times for phone/walk-in bookings
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS blocked_slots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_date TEXT NOT NULL,
+    duration INTEGER NOT NULL DEFAULT 60,
+    label TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+} catch (e) {}
 
 // ADDED: Unique index on payment_intent_id to prevent duplicate bookings from page refreshes
 try {
@@ -309,6 +339,7 @@ app.use(cookieParser());
 const PORT = Number(process.env.PORT) || 3000;
 const APP_URL = process.env.APP_URL || `http://localhost:${PORT}`;
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+const E2E_TEST_MODE = process.env.E2E_TEST_MODE === "1";
 
 // CHANGED: Warn loudly if using fallback JWT secret in production
 const JWT_SECRET = process.env.JWT_SECRET || (() => {
@@ -323,8 +354,6 @@ const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KE
 
 // Studio inbox — receives admin copy of every booking
 const STUDIO_EMAIL = process.env.STUDIO_EMAIL || "studio@example.com";
-// Flat deposit amount in cents ($30)
-const DEPOSIT_AMOUNT_CENTS = 3000;
 
 // ── Gmail SMTP transporter (FREE — no domain needed) ──────────
 // Uses studio@example.com as the sender.
@@ -425,6 +454,98 @@ function isValidUrl(url: string): boolean {
   }
 }
 
+function isValidPhoneNumber(phone: string): boolean {
+  const digits = phone.replace(/[^\d]/g, '');
+  return digits.length >= 10 && digits.length <= 15;
+}
+
+function getOptionalAuthenticatedUser(req: any, res?: any) {
+  const token = req.cookies?.auth_token;
+  if (!token) return null;
+
+  try {
+    return jwt.verify(token, JWT_SECRET) as any;
+  } catch {
+    if (res) {
+      res.clearCookie("auth_token", { path: "/" });
+    }
+    return null;
+  }
+}
+
+function isValidServicePayload(price: number, duration: number) {
+  if (!Number.isFinite(price) || price < 0) {
+    return "Valid price required";
+  }
+
+  if (!Number.isFinite(duration) || duration < 15 || duration > 1440) {
+    return "Duration must be between 15 and 1440 minutes";
+  }
+
+  if (!isServicePriceCompatibleWithDeposit(Math.round(price))) {
+    return `Paid services must be at least $${(DEPOSIT_AMOUNT_CENTS / 100).toFixed(2)} to cover the required deposit.`;
+  }
+
+  return null;
+}
+
+function hasScheduleConflict(
+  dateStr: string,
+  durationMins: number,
+  options?: { excludeSessionId?: string; excludeBookingId?: number | string | null },
+) {
+  const date = new Date(dateStr);
+  const requestedStart = date.getTime();
+  if (Number.isNaN(requestedStart)) return true;
+
+  const bufferMins = getBufferMinutes();
+  const requestedEnd = requestedStart + (durationMins + bufferMins) * 60 * 1000;
+  const requestedEndSeconds = Math.floor(requestedEnd / 1000);
+  const requestedStartSeconds = Math.floor(requestedStart / 1000);
+
+  let bookingQuery = `
+    SELECT id FROM bookings
+    WHERE status != 'cancelled'
+    AND strftime('%s', booking_date) IS NOT NULL
+    AND CAST(strftime('%s', booking_date) AS INTEGER) < ?
+    AND CAST(strftime('%s', booking_date, '+' || (duration + ?) || ' minutes') AS INTEGER) > ?
+  `;
+  const bookingParams: Array<number | string> = [requestedEndSeconds, bufferMins, requestedStartSeconds];
+
+  if (options?.excludeBookingId != null) {
+    bookingQuery += " AND id != ?";
+    bookingParams.push(options.excludeBookingId);
+  }
+
+  const bookingOverlaps = db.prepare(bookingQuery).all(...bookingParams);
+  if (bookingOverlaps.length > 0) return true;
+
+  cleanExpiredHolds();
+  let holdQuery = `
+    SELECT id FROM slot_holds
+    WHERE CAST(strftime('%s', booking_date) AS INTEGER) < ?
+    AND CAST(strftime('%s', booking_date, '+' || duration || ' minutes') AS INTEGER) > ?
+    AND CAST(strftime('%s', expires_at) AS INTEGER) > strftime('%s', 'now')
+  `;
+  const holdParams: Array<number | string> = [requestedEndSeconds, requestedStartSeconds];
+
+  if (options?.excludeSessionId) {
+    holdQuery += " AND session_id != ?";
+    holdParams.push(options.excludeSessionId);
+  }
+
+  const holdOverlaps = db.prepare(holdQuery).all(...holdParams);
+  if (holdOverlaps.length > 0) return true;
+
+  const blockedOverlaps = db.prepare(`
+    SELECT id FROM blocked_slots
+    WHERE CAST(strftime('%s', booking_date) AS INTEGER) < ?
+    AND CAST(strftime('%s', booking_date, '+' || duration || ' minutes') AS INTEGER) > ?
+  `).all(requestedEndSeconds, requestedStartSeconds);
+
+  return blockedOverlaps.length > 0;
+}
+
 // ──────────────────────────────────────────────────
 // Auth Middleware
 // ──────────────────────────────────────────────────
@@ -477,6 +598,9 @@ async function sendConfirmationEmail(booking: {
   serviceName: string;
   date: string;
   isTBD: boolean;
+  isPending?: boolean;
+  hairLength?: string;
+  hairColor?: string;
 }) {
   console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
   if (!gmailTransporter && !resend) {
@@ -487,34 +611,42 @@ async function sendConfirmationEmail(booking: {
   const safeName    = sanitizeString(booking.customerName, 100);
   const safeService = sanitizeString(booking.serviceName, 100);
   const safePhone   = booking.customerPhone ? sanitizeString(booking.customerPhone, 20) : 'Not provided';
+  const safeLength  = booking.hairLength || null;
+  const safeColor   = booking.hairColor || null;
+  const heading = booking.isPending ? 'Consultation Request Received' : 'Booking Confirmed!';
+  const intro = booking.isPending
+    ? `We received your request for <strong>Black Diamond Braids & Weaves</strong>. We'll review the style details and confirm the appointment shortly.`
+    : `Thank you for choosing <strong>Black Diamond Braids & Weaves</strong>! Your appointment is locked in and we can't wait to see you.`;
   const formattedDate = new Date(booking.date).toLocaleString('en-US', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-    hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/New_York'
+    hour: 'numeric', minute: '2-digit', hour12: true, timeZone: SALON_TIMEZONE
   });
 
   // ── CUSTOMER EMAIL ────────────────────────────────────────
   const customerHtml = `
     <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px;">
       <div style="text-align: center; margin-bottom: 24px;">
-        <h1 style="color: #ff0090; margin: 0; font-size: 28px;">✨ Booking Confirmed!</h1>
+        <h1 style="color: #ff0090; margin: 0; font-size: 28px;">✨ ${heading}</h1>
         <p style="color: #666; margin-top: 6px;">Black Diamond Braids & Weaves</p>
       </div>
 
       <p>Hi <strong>${safeName}</strong>,</p>
-      <p>Thank you for choosing <strong>Black Diamond Braids & Weaves</strong>! Your appointment is locked in and we can't wait to see you.</p>
+      <p>${intro}</p>
 
       <div style="background: #fafafa; padding: 18px; border-radius: 10px; margin: 20px 0; border-left: 4px solid #ff0090;">
         <p style="margin: 6px 0;"><strong>📌 Service:</strong> ${safeService}</p>
         <p style="margin: 6px 0;"><strong>📅 Date & Time:</strong> ${formattedDate} (ET)</p>
+        ${safeLength ? `<p style="margin: 6px 0;"><strong>📏 Hair Length:</strong> ${safeLength}</p>` : ''}
+        ${safeColor ? `<p style="margin: 6px 0;"><strong>🎨 Hair Color:</strong> ${safeColor}</p>` : ''}
         <p style="margin: 6px 0;"><strong>📍 Location:</strong> 123 Example St, Marietta, GA 30067<br/>
           <span style="font-size: 12px; color: #888;">(Private home-based studio — full arrival instructions below)</span>
         </p>
       </div>
 
       ${booking.isTBD ? `
-        <p style="color: #666; font-style: italic;">📝 Since you selected a custom style, we will reach out to you soon to discuss the details and confirm the final price.</p>
+        <p style="color: #666; font-style: italic;">📝 Since you selected a custom style, we will reach out to you soon to discuss the details, final price, and appointment confirmation.</p>
       ` : `
-        <p>✅ Your <strong>$30 deposit</strong> has been received and is <strong>non-refundable</strong>. The remaining balance is due at the time of your appointment.</p>
+        <p>✅ Your <strong>$31.20 deposit</strong> has been received and is <strong>non-refundable</strong>. The remaining balance is due at the time of your appointment.</p>
       `}
 
       <div style="background: #fff8e1; padding: 16px; border-radius: 10px; margin: 20px 0; border: 1px solid #ffe082;">
@@ -545,6 +677,8 @@ async function sendConfirmationEmail(booking: {
         <p style="margin: 6px 0;"><strong>Phone:</strong> ${safePhone}</p>
         <p style="margin: 6px 0;"><strong>Service:</strong> ${safeService}</p>
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
+        ${safeLength ? `<p style="margin: 6px 0;"><strong>Hair Length:</strong> ${safeLength}</p>` : ''}
+        ${safeColor ? `<p style="margin: 6px 0;"><strong>Hair Color:</strong> ${safeColor}</p>` : ''}
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${booking.isTBD ? 'No deposit (Custom/TBD style)' : '$30 received ✅'}</p>
       </div>
       <p style="font-size: 12px; color: #999;">This is an automated notification from your Black Diamond Braids booking system.</p>
@@ -556,7 +690,9 @@ async function sendConfirmationEmail(booking: {
     await Promise.all([
       sendEmail({
         to: booking.customerEmail,
-        subject: '✅ Booking Confirmed – Black Diamond Braids',
+        subject: booking.isPending
+          ? '📝 Consultation Request Received – Black Diamond Braids'
+          : '✅ Booking Confirmed – Black Diamond Braids',
         html: customerHtml,
       }),
       sendEmail({
@@ -585,7 +721,7 @@ async function sendCancellationEmail(booking: {
   const safeService = sanitizeString(booking.serviceName, 200);
   const formattedDate = new Date(booking.date).toLocaleString('en-US', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-    hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'
+    hour: 'numeric', minute: '2-digit', timeZone: SALON_TIMEZONE
   });
 
   const customerHtml = `
@@ -630,7 +766,7 @@ async function sendCancellationEmail(booking: {
 // Slot availability — IMPROVED: also checks temporary holds
 // ──────────────────────────────────────────────────
 function cleanExpiredHolds() {
-  db.prepare("DELETE FROM slot_holds WHERE expires_at < datetime('now')").run();
+  db.prepare("DELETE FROM slot_holds WHERE CAST(strftime('%s', expires_at) AS INTEGER) < strftime('%s', 'now')").run();
 }
 
 function getBufferMinutes(): number {
@@ -640,10 +776,14 @@ function getBufferMinutes(): number {
   } catch { return 0; }
 }
 
-function isSlotAvailable(dateStr: string, durationMins: number, excludeSessionId?: string) {
+function isSlotAvailable(
+  dateStr: string,
+  durationMins: number,
+  options?: { excludeSessionId?: string; excludeBookingId?: number | string | null },
+) {
   const date = new Date(dateStr);
   const requestedStart = date.getTime();
-  if (isNaN(requestedStart)) return true;
+  if (isNaN(requestedStart)) return false;
   const bufferMins = getBufferMinutes();
   const requestedEnd = requestedStart + (durationMins + bufferMins) * 60 * 1000;
 
@@ -651,7 +791,8 @@ function isSlotAvailable(dateStr: string, durationMins: number, excludeSessionId
   const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'business_hours'").get() as any;
   if (settingsRow) {
     try {
-      const businessHours = JSON.parse(settingsRow.value);
+      const businessHours = normalizeBusinessHours(JSON.parse(settingsRow.value));
+      if (!businessHours) return false;
       const dayOfWeek = date.getDay();
       const dayConfig = businessHours[dayOfWeek];
 
@@ -670,41 +811,37 @@ function isSlotAvailable(dateStr: string, durationMins: number, excludeSessionId
       }
     } catch (e) {
       console.error("Error parsing business hours in isSlotAvailable", e);
+      return false;
     }
   }
 
-  // Check confirmed/pending bookings for overlap (includes buffer time between appointments)
-  const overlaps = db.prepare(`
-    SELECT id FROM bookings
-    WHERE status != 'cancelled'
-    AND strftime('%s', booking_date) IS NOT NULL
-    AND CAST(strftime('%s', booking_date) AS INTEGER) < ?
-    AND CAST(strftime('%s', booking_date, '+' || (duration + ?) || ' minutes') AS INTEGER) > ?
-  `).all(
-    Math.floor(requestedEnd / 1000),
-    bufferMins,
-    Math.floor(requestedStart / 1000)
-  );
+  return !hasScheduleConflict(dateStr, durationMins, options);
+}
 
-  if (overlaps.length > 0) return false;
+function upsertUserByEmail(email: string, name?: string | null) {
+  const normalizedEmail = email.toLowerCase();
+  let user = db.prepare("SELECT * FROM users WHERE email = ?").get(normalizedEmail) as any;
 
-  // ADDED: Check temporary slot holds (from users currently in checkout)
-  cleanExpiredHolds();
-  let holdQuery = `
-    SELECT id FROM slot_holds
-    WHERE CAST(strftime('%s', booking_date) AS INTEGER) < ?
-    AND CAST(strftime('%s', booking_date, '+' || duration || ' minutes') AS INTEGER) > ?
-    AND expires_at > datetime('now')
-  `;
-  const holdParams: any[] = [Math.floor(requestedEnd / 1000), Math.floor(requestedStart / 1000)];
-
-  if (excludeSessionId) {
-    holdQuery += " AND session_id != ?";
-    holdParams.push(excludeSessionId);
+  if (!user) {
+    const result = db.prepare("INSERT INTO users (email, name) VALUES (?, ?)").run(normalizedEmail, name || null);
+    user = { id: result.lastInsertRowid, email: normalizedEmail, name: name || null };
+  } else if (name && user.name !== name) {
+    db.prepare("UPDATE users SET name = ? WHERE id = ?").run(name, user.id);
+    user = { ...user, name };
   }
 
-  const holdOverlaps = db.prepare(holdQuery).all(...holdParams);
-  return holdOverlaps.length === 0;
+  return user;
+}
+
+function resetE2ETestData() {
+  const tables = ["bookings", "slot_holds", "blocked_slots", "magic_links", "users"];
+  const reset = db.transaction(() => {
+    for (const table of tables) {
+      db.prepare(`DELETE FROM ${table}`).run();
+    }
+    db.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${tables.map(() => '?').join(', ')})`).run(...tables);
+  });
+  reset();
 }
 
 // ──────────────────────────────────────────────────
@@ -753,7 +890,9 @@ app.get("/api/auth/verify-magic-link", (req, res) => {
   const { token } = req.query;
   if (!token || typeof token !== 'string') return res.status(400).json({ error: "Token required" });
 
-  const link = db.prepare("SELECT * FROM magic_links WHERE token = ? AND expires_at > datetime('now')").get(token) as any;
+  const link = db.prepare(
+    "SELECT * FROM magic_links WHERE token = ? AND CAST(strftime('%s', expires_at) AS INTEGER) > strftime('%s', 'now')"
+  ).get(token) as any;
   if (!link) return res.status(400).json({ error: "Invalid or expired token" });
 
   // ADDED: Delete ALL magic links for this email (not just this one) to prevent reuse
@@ -816,14 +955,36 @@ app.post("/api/auth/logout", (req, res) => {
   res.json({ success: true });
 });
 
+if (E2E_TEST_MODE) {
+  app.post("/api/test/reset", (_req, res) => {
+    resetE2ETestData();
+    res.json({ success: true });
+  });
+
+  app.get("/api/test/login", (req, res) => {
+    const role = req.query.role === 'admin' ? 'admin' : 'customer';
+    const fallbackEmail = role === 'admin' ? ADMIN_EMAILS[0] : 'customer@example.com';
+    const email = sanitizeString(String(req.query.email || fallbackEmail), 254).toLowerCase();
+    const name = sanitizeString(String(req.query.name || (role === 'admin' ? 'Salon Admin' : 'Salon Customer')), 120);
+
+    const user = upsertUserByEmail(email, name);
+    const authToken = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: "7d" });
+    setAuthCookie(res, authToken);
+    res.redirect(typeof req.query.redirect === 'string' ? req.query.redirect : '/');
+  });
+}
+
 // ──────────────────────────────────────────────────
 // User Booking Routes
 // ──────────────────────────────────────────────────
 app.get("/api/my-bookings", authenticate, (req: any, res) => {
   const bookings = db.prepare(`
-    SELECT b.*, s.name as service_name, s.price as service_price
+    SELECT
+      b.*,
+      COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name,
+      COALESCE(b.service_price_snapshot, s.price, 0) as service_price
     FROM bookings b
-    JOIN services s ON b.service_id = s.id
+    LEFT JOIN services s ON b.service_id = s.id
     WHERE b.user_id = ?
     ORDER BY b.booking_date DESC
   `).all(req.user.id);
@@ -837,6 +998,7 @@ app.post("/api/bookings/cancel", authenticate, (req: any, res) => {
   const booking = db.prepare("SELECT * FROM bookings WHERE id = ? AND user_id = ?").get(bookingId, req.user.id) as any;
   if (!booking) return res.status(404).json({ error: "Booking not found" });
   if (booking.status === 'cancelled') return res.status(400).json({ error: "Booking already cancelled" });
+  if (booking.status === 'completed') return res.status(400).json({ error: "Completed bookings cannot be cancelled" });
 
   // ADDED: Prevent cancelling bookings that already happened
   if (new Date(booking.booking_date) < new Date()) {
@@ -851,7 +1013,7 @@ app.post("/api/bookings/cancel", authenticate, (req: any, res) => {
   sendCancellationEmail({
     customerName: booking.customer_name,
     customerEmail: booking.customer_email,
-    serviceName: service?.name || 'Unknown Service',
+    serviceName: booking.service_name_snapshot || service?.name || 'Unknown Service',
     date: booking.booking_date,
   }).catch(() => {});
 
@@ -891,12 +1053,15 @@ app.get("/api/settings", (req, res) => {
   res.json(result);
 });
 
-// ADDED: Booked slots now includes temporary holds so other users see them as unavailable
+// Booked slots includes: confirmed bookings, temporary checkout holds, and admin-blocked slots
 app.get("/api/booked-slots", (req, res) => {
   cleanExpiredHolds();
   const bookings = db.prepare("SELECT booking_date, duration FROM bookings WHERE status != 'cancelled'").all() as any[];
-  const holds = db.prepare("SELECT booking_date, duration FROM slot_holds WHERE expires_at > datetime('now')").all() as any[];
-  res.json([...bookings, ...holds]);
+  const holds = db.prepare(
+    "SELECT booking_date, duration FROM slot_holds WHERE CAST(strftime('%s', expires_at) AS INTEGER) > strftime('%s', 'now')"
+  ).all() as any[];
+  const blocked = db.prepare("SELECT booking_date, duration FROM blocked_slots").all() as any[];
+  res.json([...bookings, ...holds, ...blocked]);
 });
 
 // ──────────────────────────────────────────────────
@@ -979,10 +1144,9 @@ app.post("/api/ai/style-advice", rateLimit(60 * 1000, 5), async (req, res) => {
 // ──────────────────────────────────────────────────
 app.post("/api/admin/services", authenticateAdmin, (req, res) => {
   const { name, description, price, duration, category } = req.body;
-  // ADDED: Input validation
   if (!name || typeof name !== 'string' || name.trim().length === 0) return res.status(400).json({ error: "Service name is required" });
-  if (typeof price !== 'number' || price < 0) return res.status(400).json({ error: "Valid price required" });
-  if (typeof duration !== 'number' || duration < 15 || duration > 1440) return res.status(400).json({ error: "Duration must be between 15 and 1440 minutes" });
+  const serviceValidationError = isValidServicePayload(price, duration);
+  if (serviceValidationError) return res.status(400).json({ error: serviceValidationError });
 
   const result = db.prepare("INSERT INTO services (name, description, price, duration, category) VALUES (?, ?, ?, ?, ?)")
     .run(sanitizeString(name, 200), sanitizeString(description || '', 1000), Math.round(price), Math.round(duration), sanitizeString(category || 'Other', 100));
@@ -993,8 +1157,8 @@ app.post("/api/admin/services", authenticateAdmin, (req, res) => {
 app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
   const { name, description, price, duration, category } = req.body;
   if (!name || typeof name !== 'string') return res.status(400).json({ error: "Service name is required" });
-  if (typeof price !== 'number' || price < 0) return res.status(400).json({ error: "Valid price required" });
-  if (typeof duration !== 'number' || duration < 15) return res.status(400).json({ error: "Valid duration required" });
+  const serviceValidationError = isValidServicePayload(price, duration);
+  if (serviceValidationError) return res.status(400).json({ error: serviceValidationError });
 
   const existing = db.prepare("SELECT id FROM services WHERE id = ?").get(req.params.id);
   if (!existing) return res.status(404).json({ error: "Service not found" });
@@ -1008,7 +1172,7 @@ app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
 app.delete("/api/admin/services/:id", authenticateAdmin, (req, res) => {
   // ADDED: Check for existing bookings before deleting a service
   const futureBookings = db.prepare(
-    "SELECT COUNT(*) as count FROM bookings WHERE service_id = ? AND status != 'cancelled' AND booking_date > datetime('now')"
+    "SELECT COUNT(*) as count FROM bookings WHERE service_id = ? AND status != 'cancelled' AND CAST(strftime('%s', booking_date) AS INTEGER) > strftime('%s', 'now')"
   ).get(req.params.id) as any;
 
   if (futureBookings.count > 0) {
@@ -1045,7 +1209,24 @@ app.post("/api/admin/settings", authenticateAdmin, (req, res) => {
   const allowedKeys = ['business_hours', 'buffer_minutes'];
   if (!allowedKeys.includes(key)) return res.status(400).json({ error: "Invalid setting key" });
 
-  const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
+  let normalizedValue: any = value;
+
+  if (key === 'business_hours') {
+    normalizedValue = normalizeBusinessHours(value);
+    if (!normalizedValue) {
+      return res.status(400).json({ error: "Business hours must include valid start/end times for each day." });
+    }
+  }
+
+  if (key === 'buffer_minutes') {
+    const parsedBuffer = Number(value);
+    if (!Number.isInteger(parsedBuffer) || parsedBuffer < 0 || parsedBuffer > 240) {
+      return res.status(400).json({ error: "Buffer time must be between 0 and 240 minutes." });
+    }
+    normalizedValue = String(parsedBuffer);
+  }
+
+  const stringValue = typeof normalizedValue === 'string' ? normalizedValue : JSON.stringify(normalizedValue);
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
     .run(key, stringValue);
   io.emit("settings:updated", { key });
@@ -1061,17 +1242,55 @@ app.post("/api/admin/bookings/:id/extend", authenticateAdmin, (req, res) => {
 
   const booking = db.prepare("SELECT * FROM bookings WHERE id = ?").get(req.params.id) as any;
   if (!booking) return res.status(404).json({ error: "Booking not found" });
+  if (booking.status === 'cancelled' || booking.status === 'completed') {
+    return res.status(400).json({ error: "Only active bookings can be extended" });
+  }
 
   const newDuration = booking.duration + extraMinutes;
+  if (!isSlotAvailable(booking.booking_date, newDuration, { excludeBookingId: booking.id })) {
+    return res.status(409).json({ error: "Cannot extend this booking into an occupied or unavailable time slot." });
+  }
+
   db.prepare("UPDATE bookings SET duration = ? WHERE id = ?").run(newDuration, req.params.id);
   io.emit("booking:updated");
   console.log(`[Admin] Extended booking #${req.params.id} by ${extraMinutes}min → total ${newDuration}min`);
   res.json({ success: true, newDuration });
 });
 
+// ── Admin: Blocked Slots ──────────────────────────────────────
+app.get("/api/admin/blocked-slots", authenticateAdmin, (req, res) => {
+  const slots = db.prepare("SELECT * FROM blocked_slots ORDER BY booking_date DESC").all();
+  res.json(slots);
+});
+
+app.post("/api/admin/blocked-slots", authenticateAdmin, (req, res) => {
+  const { booking_date, duration, label } = req.body;
+  if (!booking_date || typeof booking_date !== 'string') return res.status(400).json({ error: "Date required" });
+  if (isNaN(new Date(booking_date).getTime())) return res.status(400).json({ error: "Invalid date format" });
+  if (typeof duration !== 'number' || duration < 15 || duration > 1440) return res.status(400).json({ error: "Duration must be 15–1440 minutes" });
+  if (hasScheduleConflict(booking_date, duration)) {
+    return res.status(409).json({ error: "That blocked slot overlaps an active booking, hold, or existing blocked slot." });
+  }
+
+  const result = db.prepare("INSERT INTO blocked_slots (booking_date, duration, label) VALUES (?, ?, ?)")
+    .run(booking_date, duration, sanitizeString(label || '', 200));
+  io.emit("booking:updated");
+  res.json({ id: result.lastInsertRowid });
+});
+
+app.delete("/api/admin/blocked-slots/:id", authenticateAdmin, (req, res) => {
+  const existing = db.prepare("SELECT id FROM blocked_slots WHERE id = ?").get(req.params.id);
+  if (!existing) return res.status(404).json({ error: "Blocked slot not found" });
+  db.prepare("DELETE FROM blocked_slots WHERE id = ?").run(req.params.id);
+  io.emit("booking:updated");
+  res.json({ success: true });
+});
+
 app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {
   const bookings = db.prepare(`
-    SELECT b.*, s.name as service_name
+    SELECT
+      b.*,
+      COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name
     FROM bookings b
     LEFT JOIN services s ON b.service_id = s.id
     ORDER BY b.booking_date DESC
@@ -1085,13 +1304,19 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
   if (!validStatuses.includes(status)) return res.status(400).json({ error: "Invalid status" });
 
   const booking = db.prepare(`
-    SELECT b.*, s.name as service_name FROM bookings b
+    SELECT
+      b.*,
+      COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name
+    FROM bookings b
     LEFT JOIN services s ON b.service_id = s.id
     WHERE b.id = ?
   `).get(req.params.id) as any;
   if (!booking) return res.status(404).json({ error: "Booking not found" });
 
   const oldStatus = booking.status;
+  if (status !== 'cancelled' && oldStatus === 'cancelled' && !isSlotAvailable(booking.booking_date, booking.duration, { excludeBookingId: booking.id })) {
+    return res.status(409).json({ error: "This appointment can no longer be reactivated because the slot is unavailable." });
+  }
   db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(status, req.params.id);
   io.emit("booking:updated");
 
@@ -1111,19 +1336,79 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
 // ──────────────────────────────────────────────────
 // Checkout & Payment
 // ──────────────────────────────────────────────────
-app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, res) => {
-  if (!stripe) {
-    return res.status(500).json({ error: "Stripe not configured. Please set STRIPE_SECRET_KEY." });
-  }
+function insertBookingRecord({
+  service,
+  serviceId,
+  userId,
+  customerName,
+  customerEmail,
+  customerPhone,
+  date,
+  duration,
+  paymentIntentId,
+  status,
+  hairLength,
+  hairColor,
+}: {
+  service?: any;
+  serviceId: number;
+  userId: number | null;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string | null;
+  date: string;
+  duration: number;
+  paymentIntentId?: string | null;
+  status: 'pending' | 'confirmed' | 'cancelled' | 'completed';
+  hairLength?: string | null;
+  hairColor?: string | null;
+}) {
+  db.prepare(`
+    INSERT INTO bookings (
+      service_id,
+      user_id,
+      service_name_snapshot,
+      service_price_snapshot,
+      customer_name,
+      customer_email,
+      customer_phone,
+      booking_date,
+      duration,
+      payment_intent_id,
+      status,
+      hair_length,
+      hair_color
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    serviceId,
+    userId,
+    service?.name || null,
+    service?.price ?? null,
+    customerName,
+    customerEmail,
+    customerPhone,
+    date,
+    duration,
+    paymentIntentId || null,
+    status,
+    hairLength || null,
+    hairColor || null,
+  );
+}
 
-  // ADDED: phone is now accepted and stored
-  const { serviceId, customerName, customerEmail, customerPhone, date, userId } = req.body;
+app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, res) => {
+  const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor } = req.body;
+  const parsedServiceId = Number(serviceId);
+  const safeCustomerName = sanitizeString(customerName, 120);
+  const requestedEmail = sanitizeString(customerEmail, 254).toLowerCase();
+  const safeCustomerPhone = sanitizeString(customerPhone, 25);
+  const safeHairColor = sanitizeString(hairColor || '', 40) || null;
 
   // Comprehensive input validation
-  if (!serviceId) return res.status(400).json({ error: "Service is required" });
-  if (!customerName || sanitizeString(customerName).length < 2) return res.status(400).json({ error: "Valid name required (at least 2 characters)" });
-  if (!customerEmail || !isValidEmail(customerEmail)) return res.status(400).json({ error: "Valid email required" });
-  if (!customerPhone || sanitizeString(customerPhone).length < 7) return res.status(400).json({ error: "Valid phone number required" });
+  if (!Number.isInteger(parsedServiceId) || parsedServiceId <= 0) return res.status(400).json({ error: "Service is required" });
+  if (!safeCustomerName || safeCustomerName.length < 2) return res.status(400).json({ error: "Valid name required (at least 2 characters)" });
+  if (!requestedEmail || !isValidEmail(requestedEmail)) return res.status(400).json({ error: "Valid email required" });
+  if (!safeCustomerPhone || !isValidPhoneNumber(safeCustomerPhone)) return res.status(400).json({ error: "Valid phone number required" });
   if (!date) return res.status(400).json({ error: "Date is required" });
 
   // ADDED: Validate date is in the future
@@ -1131,47 +1416,112 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   if (isNaN(bookingDate.getTime())) return res.status(400).json({ error: "Invalid date format" });
   if (bookingDate < new Date()) return res.status(400).json({ error: "Cannot book in the past" });
 
-  const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
+  const service = db.prepare("SELECT * FROM services WHERE id = ?").get(parsedServiceId) as any;
   if (!service) {
     return res.status(404).json({ error: "Service not found" });
   }
 
-  // Double check availability on backend
-  if (!isSlotAvailable(date, service.duration)) {
+  const authUser = getOptionalAuthenticatedUser(req, res);
+  if (authUser && requestedEmail !== String(authUser.email || '').toLowerCase()) {
+    return res.status(400).json({ error: "Logged-in bookings must use your account email address." });
+  }
+
+  const normalizedHairLength = normalizeHairLengthSelection(service, hairLength);
+  if (serviceSupportsHairLength(service) && hairLength && !normalizedHairLength) {
+    return res.status(400).json({ error: "Please select a valid hair length." });
+  }
+
+  const effectiveDuration = getEffectiveDurationMinutes(service, normalizedHairLength);
+  const bookingUserId = authUser ? Number(authUser.id) : null;
+  const bookingEmail = authUser ? String(authUser.email).toLowerCase() : requestedEmail;
+
+  if (!isServicePriceCompatibleWithDeposit(service.price)) {
+    return res.status(400).json({ error: "This service price is misconfigured for the required deposit. Please contact the studio." });
+  }
+
+  // Double check availability on backend using the effective service duration.
+  if (!isSlotAvailable(date, effectiveDuration)) {
     return res.status(400).json({ error: "This slot is no longer available. Please choose another time." });
   }
 
-  // CHANGED: Flat $30 deposit for all services (was 20%)
-  const depositAmount = DEPOSIT_AMOUNT_CENTS; // $30 flat
+  const depositAmount = DEPOSIT_AMOUNT_CENTS;
 
   if (service.price === 0) {
-    // Custom/TBD style — no deposit, book directly
     try {
       const checkAndInsert = db.transaction(() => {
-        if (!isSlotAvailable(date, service.duration)) {
+        if (!isSlotAvailable(date, effectiveDuration)) {
           throw new Error("Slot already taken");
         }
-        // ADDED: store customer_phone
-        db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-          .run(serviceId, userId || null, sanitizeString(customerName), customerEmail.toLowerCase(), sanitizeString(customerPhone, 20), date, service.duration, 'confirmed');
+        insertBookingRecord({
+          service,
+          serviceId: parsedServiceId,
+          userId: bookingUserId,
+          customerName: safeCustomerName,
+          customerEmail: bookingEmail,
+          customerPhone: safeCustomerPhone,
+          date,
+          duration: effectiveDuration,
+          status: 'pending',
+          hairLength: normalizedHairLength,
+          hairColor: safeHairColor,
+        });
       });
 
       checkAndInsert();
 
       sendConfirmationEmail({
-        customerName: sanitizeString(customerName),
-        customerEmail,
-        customerPhone: sanitizeString(customerPhone, 20),
+        customerName: safeCustomerName,
+        customerEmail: bookingEmail,
+        customerPhone: safeCustomerPhone,
         serviceName: service.name,
         date,
-        isTBD: true
+        isTBD: true,
+        isPending: true,
+        hairLength: normalizedHairLength || undefined,
+        hairColor: safeHairColor || undefined,
       });
 
       io.emit("booking:updated");
-      return res.json({ success: true, url: `${APP_URL}/?direct=true` });
+      return res.json({ success: true, url: `${APP_URL}/?booking=requested` });
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
     }
+  }
+
+  if (E2E_TEST_MODE) {
+    try {
+      const paymentIntentId = `e2e-${crypto.randomUUID()}`;
+      const checkAndInsert = db.transaction(() => {
+        if (!isSlotAvailable(date, effectiveDuration)) {
+          throw new Error("Slot already taken");
+        }
+        insertBookingRecord({
+          service,
+          serviceId: parsedServiceId,
+          userId: bookingUserId,
+          customerName: safeCustomerName,
+          customerEmail: bookingEmail,
+          customerPhone: safeCustomerPhone,
+          date,
+          duration: effectiveDuration,
+          paymentIntentId,
+          status: 'confirmed',
+          hairLength: normalizedHairLength,
+          hairColor: safeHairColor,
+        });
+      });
+
+      checkAndInsert();
+      io.emit("booking:updated");
+
+      return res.json({ success: true, url: `${APP_URL}/?booking=confirmed` });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+
+  if (!stripe) {
+    return res.status(500).json({ error: "Stripe not configured. Please set STRIPE_SECRET_KEY." });
   }
 
   try {
@@ -1193,24 +1543,28 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
       mode: "payment",
       success_url: `${APP_URL}/?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${APP_URL}/`,
-      customer_email: customerEmail,
+      customer_email: bookingEmail,
       // ADDED: Expire checkout sessions after 30 minutes
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
       metadata: {
-        serviceId: String(serviceId),
-        customerName: sanitizeString(customerName),
-        customerEmail: customerEmail.toLowerCase(),
-        customerPhone: sanitizeString(customerPhone, 20), // ADDED
+        serviceId: String(parsedServiceId),
+        serviceName: String(service.name),
+        servicePrice: String(service.price),
+        customerName: safeCustomerName,
+        customerEmail: bookingEmail,
+        customerPhone: safeCustomerPhone,
         date: String(date),
-        userId: String(userId || ""),
-        duration: String(service.duration),
+        userId: String(bookingUserId || ""),
+        duration: String(effectiveDuration),
+        hairLength: String(normalizedHairLength || ""),
+        hairColor: String(safeHairColor || ""),
       },
     });
 
     // ADDED: Create a temporary slot hold while user is in checkout
     try {
-      db.prepare("INSERT INTO slot_holds (booking_date, duration, session_id, expires_at) VALUES (?, ?, ?, datetime('now', '+30 minutes'))")
-        .run(date, service.duration, session.id);
+      db.prepare("INSERT INTO slot_holds (booking_date, duration, session_id, expires_at) VALUES (?, ?, ?, ?)")
+        .run(date, effectiveDuration, session.id, new Date(Date.now() + 30 * 60 * 1000).toISOString());
     } catch (e) {
       console.error("Failed to create slot hold:", e);
     }
@@ -1229,12 +1583,27 @@ app.get("/api/booking-confirm", async (req, res) => {
   try {
     const session = await stripe.checkout.sessions.retrieve(session_id);
     if (session.payment_status === "paid") {
-      // ADDED: customerPhone extracted from metadata
-      const { serviceId, customerName, customerEmail, customerPhone, date, userId, duration } = session.metadata!;
+      const {
+        serviceId,
+        serviceName,
+        servicePrice,
+        customerName,
+        customerEmail,
+        customerPhone,
+        date,
+        userId,
+        duration,
+        hairLength,
+        hairColor,
+      } = session.metadata || {};
       const userIdVal = userId && userId !== "" && userId !== "null" ? Number(userId) : null;
-
-      const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
-      const serviceDuration = duration ? Number(duration) : (service?.duration || 60);
+      const parsedServiceId = Number(serviceId);
+      if (!Number.isInteger(parsedServiceId) || !date) {
+        return res.status(400).json({ success: false, message: "Booking metadata is incomplete. Please contact support." });
+      }
+      const service = db.prepare("SELECT * FROM services WHERE id = ?").get(parsedServiceId) as any;
+      const normalizedHairLength = normalizeHairLengthSelection(service, hairLength || null);
+      const serviceDuration = duration ? Number(duration) : getEffectiveDurationMinutes(service, normalizedHairLength);
 
       // Check if already booked to prevent duplicates from page refreshes
       const existing = db.prepare("SELECT * FROM bookings WHERE payment_intent_id = ?").get(session.payment_intent);
@@ -1243,12 +1612,26 @@ app.get("/api/booking-confirm", async (req, res) => {
         try {
           const checkAndInsert = db.transaction(() => {
             // Allow this session's own hold by excluding it
-            if (!isSlotAvailable(date, serviceDuration, session_id)) {
+            if (!date || !isSlotAvailable(date, serviceDuration, { excludeSessionId: session_id })) {
               throw new Error("Slot already taken");
             }
-            // ADDED: customer_phone stored in booking
-            db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-              .run(serviceId, userIdVal, customerName, customerEmail, customerPhone || null, date, serviceDuration, session.payment_intent as string, 'confirmed');
+            insertBookingRecord({
+              service: service || {
+                name: serviceName || 'Hair Service',
+                price: servicePrice ? Number(servicePrice) : null,
+              },
+              serviceId: parsedServiceId,
+              userId: userIdVal,
+              customerName: sanitizeString(customerName || '', 120),
+              customerEmail: sanitizeString(customerEmail || '', 254).toLowerCase(),
+              customerPhone: customerPhone || null,
+              date,
+              duration: serviceDuration,
+              paymentIntentId: session.payment_intent as string,
+              status: 'confirmed',
+              hairLength: normalizedHairLength,
+              hairColor: hairColor || null,
+            });
           });
 
           checkAndInsert();
@@ -1257,21 +1640,25 @@ app.get("/api/booking-confirm", async (req, res) => {
           db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session_id);
 
           sendConfirmationEmail({
-            customerName,
-            customerEmail,
-            customerPhone: customerPhone || undefined, // ADDED
-            serviceName: service?.name || 'Hair Service',
+            customerName: customerName || '',
+            customerEmail: (customerEmail || '').toLowerCase(),
+            customerPhone: customerPhone || undefined,
+            serviceName: service?.name || serviceName || 'Hair Service',
             date,
-            isTBD: false
+            isTBD: false,
+            hairLength: normalizedHairLength || undefined,
+            hairColor: hairColor || undefined,
           });
         } catch (err: any) {
           if (err.message === "Slot already taken") {
+            db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session_id);
             return res.status(400).json({ success: false, message: "This slot was just booked by someone else. Please contact us for a refund or reschedule." });
           }
           throw err;
         }
       }
 
+      db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session_id);
       io.emit("booking:updated");
       res.json({ success: true, booking: { serviceId, date, customerName } });
     } else {
@@ -1310,36 +1697,77 @@ app.post("/api/stripe-webhook", async (req, res) => {
     const session = event.data.object as Stripe.Checkout.Session;
 
     if (session.payment_status === 'paid' && session.metadata) {
-      // ADDED: customerPhone from metadata
-      const { serviceId, customerName, customerEmail, customerPhone, date, userId, duration } = session.metadata;
+      const {
+        serviceId,
+        serviceName,
+        servicePrice,
+        customerName,
+        customerEmail,
+        customerPhone,
+        date,
+        userId,
+        duration,
+        hairLength,
+        hairColor,
+      } = session.metadata;
       const userIdVal = userId && userId !== "" && userId !== "null" ? Number(userId) : null;
-      const serviceDuration = duration ? Number(duration) : 60;
+      const parsedServiceId = Number(serviceId);
+      if (!Number.isInteger(parsedServiceId) || !date) {
+        db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session.id);
+        return res.json({ received: true });
+      }
+      const service = db.prepare("SELECT * FROM services WHERE id = ?").get(parsedServiceId) as any;
+      const normalizedHairLength = normalizeHairLengthSelection(service, hairLength || null);
+      const serviceDuration = duration ? Number(duration) : getEffectiveDurationMinutes(service, normalizedHairLength);
 
       const existing = db.prepare("SELECT id FROM bookings WHERE payment_intent_id = ?").get(session.payment_intent);
 
       if (!existing) {
         try {
-          const service = db.prepare("SELECT * FROM services WHERE id = ?").get(serviceId) as any;
+          if (!date || !isSlotAvailable(date, serviceDuration, { excludeSessionId: session.id })) {
+            throw new Error("Slot already taken");
+          }
 
-          // ADDED: customer_phone stored in booking
-          db.prepare("INSERT INTO bookings (service_id, user_id, customer_name, customer_email, customer_phone, booking_date, duration, payment_intent_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .run(serviceId, userIdVal, customerName, customerEmail, customerPhone || null, date, serviceDuration, session.payment_intent as string, 'confirmed');
+          insertBookingRecord({
+            service: service || {
+              name: serviceName || 'Hair Service',
+              price: servicePrice ? Number(servicePrice) : null,
+            },
+            serviceId: parsedServiceId,
+            userId: userIdVal,
+            customerName: sanitizeString(customerName || '', 120),
+            customerEmail: sanitizeString(customerEmail || '', 254).toLowerCase(),
+            customerPhone: customerPhone || null,
+            date,
+            duration: serviceDuration,
+            paymentIntentId: session.payment_intent as string,
+            status: 'confirmed',
+            hairLength: normalizedHairLength,
+            hairColor: hairColor || null,
+          });
 
           db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session.id);
 
           sendConfirmationEmail({
-            customerName,
-            customerEmail,
-            customerPhone: customerPhone || undefined, // ADDED
-            serviceName: service?.name || 'Hair Service',
+            customerName: customerName || '',
+            customerEmail: (customerEmail || '').toLowerCase(),
+            customerPhone: customerPhone || undefined,
+            serviceName: service?.name || serviceName || 'Hair Service',
             date,
-            isTBD: false
+            isTBD: false,
+            hairLength: normalizedHairLength || undefined,
+            hairColor: hairColor || undefined,
           });
 
           io.emit("booking:updated");
           console.log(`[Webhook] Booking confirmed for ${customerName} via webhook`);
-        } catch (err) {
-          console.error("[Webhook] Failed to create booking:", err);
+        } catch (err: any) {
+          db.prepare("DELETE FROM slot_holds WHERE session_id = ?").run(session.id);
+          if (err?.message === "Slot already taken") {
+            console.error(`[Webhook] Paid session ${session.id} could not be booked because the slot is no longer available.`);
+          } else {
+            console.error("[Webhook] Failed to create booking:", err);
+          }
         }
       }
     }

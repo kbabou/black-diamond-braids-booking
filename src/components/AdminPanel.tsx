@@ -41,6 +41,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
   const [extendingBookingId, setExtendingBookingId] = useState<number | null>(null);
+  const [blockedSlots, setBlockedSlots] = useState<any[]>([]);
+  const [newBlock, setNewBlock] = useState({ date: '', time: '09:00', duration: 60, label: '' });
 
   useEffect(() => {
     if (isOpen) {
@@ -82,6 +84,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
           setLocalBusinessHours(data.business_hours);
         }
       }
+      // Fetch blocked slots
+      const blRes = await fetch('/api/admin/blocked-slots');
+      if (blRes.ok) setBlockedSlots(await blRes.json());
     } catch (err) {
       console.error("Failed to fetch admin data", err);
     } finally {
@@ -96,7 +101,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status })
       });
-      if (res.ok) fetchData();
+      if (res.ok) {
+        fetchData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to update booking' }));
+        alert(data.error || 'Failed to update booking');
+      }
     } catch (err) {
       alert("Failed to update booking");
     }
@@ -132,6 +142,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
         fetchData();
         onRefreshData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to add service' }));
+        alert(data.error || 'Failed to add service');
       }
     } catch (err) {
       alert("Failed to add service");
@@ -149,6 +162,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         setEditingService(null);
         fetchData();
         onRefreshData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to update service' }));
+        alert(data.error || 'Failed to update service');
       }
     } catch (err) {
       alert("Failed to update service");
@@ -162,6 +178,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       if (res.ok) {
         fetchData();
         onRefreshData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to delete service' }));
+        alert(data.error || 'Failed to delete service');
       }
     } catch (err) {
       alert("Failed to delete service");
@@ -217,6 +236,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
     }
   };
 
+  const handleAddBlockedSlot = async () => {
+    if (!newBlock.date || !newBlock.time) return alert('Please select a date and time.');
+    const booking_date = new Date(`${newBlock.date}T${newBlock.time}:00`).toISOString();
+    try {
+      const res = await fetch('/api/admin/blocked-slots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ booking_date, duration: newBlock.duration, label: newBlock.label }),
+      });
+      if (res.ok) {
+        setNewBlock({ date: '', time: '09:00', duration: 60, label: '' });
+        fetchData();
+      } else {
+        const d = await res.json().catch(() => ({ error: 'Failed' }));
+        alert(d.error || 'Failed to block slot');
+      }
+    } catch (err) {
+      alert('Failed to block slot');
+    }
+  };
+
+  const handleDeleteBlockedSlot = async (id: number) => {
+    if (!confirm('Remove this blocked time slot?')) return;
+    try {
+      const res = await fetch(`/api/admin/blocked-slots/${id}`, { method: 'DELETE' });
+      if (res.ok) fetchData();
+    } catch (err) {
+      alert('Failed to remove block');
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -232,6 +282,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
+        data-testid="admin-panel"
         className="relative w-full max-w-6xl bg-[#111] rounded-[28px] sm:rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col h-[92vh] sm:h-[85vh]"
       >
         {/* Mobile: top nav bar. Desktop: left sidebar via flex-row */}
@@ -258,6 +309,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as any)}
+                  data-testid={`admin-tab-${tab.id}`}
                   className={cn(
                     "flex items-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold transition-all duration-300 whitespace-nowrap shrink-0",
                     activeTab === tab.id
@@ -306,7 +358,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                     <div className="text-center py-16 text-white/30 text-sm">No bookings yet.</div>
                   )}
                   {bookings.map(booking => (
-                    <div key={booking.id} className="p-4 sm:p-6 rounded-3xl bg-white/5 border border-white/5 flex flex-col sm:flex-row justify-between gap-4 sm:gap-6">
+                    <div key={booking.id} data-testid="admin-booking-card" className="p-4 sm:p-6 rounded-3xl bg-white/5 border border-white/5 flex flex-col sm:flex-row justify-between gap-4 sm:gap-6">
                       <div className="flex items-start gap-4">
                         <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/40 shrink-0 mt-0.5">
                           <Calendar size={18} />
@@ -317,6 +369,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           {/* ADDED: show phone number in admin booking list */}
                           {booking.customer_phone && (
                             <p className="text-xs text-[#ff0090]/70 truncate">📞 {booking.customer_phone}</p>
+                          )}
+                          {booking.hair_length && (
+                            <p className="text-xs text-white/50 truncate">📏 {booking.hair_length}</p>
+                          )}
+                          {booking.hair_color && (
+                            <p className="text-xs text-white/50 truncate">🎨 Color: {booking.hair_color}</p>
                           )}
                           <div className="flex flex-wrap gap-3 mt-2">
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
@@ -364,6 +422,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                         <select
                           value={booking.status}
                           onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
+                          data-testid="admin-booking-status"
                           className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#ff0090] w-full sm:w-auto"
                         >
                           <option value="pending">Pending</option>
@@ -456,27 +515,70 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                     {services.map(service => (
                       <div key={service.id} className="p-6 rounded-3xl bg-white/5 border border-white/5">
                         {editingService?.id === service.id ? (
-                          <div className="space-y-4">
-                            <div className="grid grid-cols-2 gap-4">
-                              <input 
-                                value={editingService.name}
-                                onChange={e => setEditingService({...editingService, name: e.target.value})}
-                                className="bg-black border border-white/10 rounded-xl px-4 py-2 text-sm text-white"
-                              />
-                              <input 
-                                value={editingService.price}
-                                onChange={e => setEditingService({...editingService, price: Number(e.target.value)})}
-                                className="bg-black border border-white/10 rounded-xl px-4 py-2 text-sm text-white"
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Name</label>
+                                <input
+                                  value={editingService.name}
+                                  onChange={e => setEditingService({...editingService, name: e.target.value})}
+                                  className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090]"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Price ($)</label>
+                                <input
+                                  type="number"
+                                  value={editingService.price}
+                                  onChange={e => setEditingService({...editingService, price: Number(e.target.value)})}
+                                  className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Duration (min)</label>
+                                <input
+                                  type="number"
+                                  value={editingService.duration}
+                                  onChange={e => setEditingService({...editingService, duration: Number(e.target.value)})}
+                                  className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Category</label>
+                                <select
+                                  value={editingService.category}
+                                  onChange={e => setEditingService({...editingService, category: e.target.value})}
+                                  className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] appearance-none"
+                                >
+                                  <option value="Braids">Braids</option>
+                                  <option value="Cornrows">Cornrows</option>
+                                  <option value="Knotless">Knotless</option>
+                                  <option value="Boho">Boho</option>
+                                  <option value="Twists">Twists</option>
+                                  <option value="Weaves">Weaves</option>
+                                  <option value="Locs">Locs</option>
+                                  <option value="Other">Other</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Description</label>
+                              <textarea
+                                value={editingService.description || ''}
+                                onChange={e => setEditingService({...editingService, description: e.target.value})}
+                                rows={3}
+                                className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] resize-none"
+                                placeholder="Style description shown to customers..."
                               />
                             </div>
                             <div className="flex gap-2">
-                              <button 
+                              <button
                                 onClick={() => handleUpdateService(service.id, editingService)}
                                 className="flex-1 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold"
                               >
                                 Save Changes
                               </button>
-                              <button 
+                              <button
                                 onClick={() => setEditingService(null)}
                                 className="px-4 py-2 rounded-xl bg-white/10 text-white text-xs font-bold"
                               >
@@ -713,6 +815,101 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       </select>
                       <span className="text-xs text-white/40">after each appointment</span>
                     </div>
+                  </div>
+
+                  {/* Block Calendar Slots */}
+                  <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">
+                    <h4 className="text-lg font-bold mb-2 flex items-center gap-2">
+                      <Calendar size={20} className="text-[#ff0090]" />
+                      Block Calendar Slots
+                    </h4>
+                    <p className="text-sm text-white/40 mb-6">Block time slots for phone bookings, prep time, or personal appointments. Blocked slots appear as unavailable to online customers.</p>
+
+                    {/* Add new block */}
+                    <div className="space-y-3 mb-6">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Date</label>
+                          <input
+                            type="date"
+                            value={newBlock.date}
+                            onChange={e => setNewBlock({ ...newBlock, date: e.target.value })}
+                            className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Start Time</label>
+                          <input
+                            type="time"
+                            value={newBlock.time}
+                            onChange={e => setNewBlock({ ...newBlock, time: e.target.value })}
+                            className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Duration</label>
+                          <select
+                            value={newBlock.duration}
+                            onChange={e => setNewBlock({ ...newBlock, duration: Number(e.target.value) })}
+                            className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] appearance-none"
+                          >
+                            <option value={30}>30 min</option>
+                            <option value={60}>1 hour</option>
+                            <option value={90}>1.5 hours</option>
+                            <option value={120}>2 hours</option>
+                            <option value={180}>3 hours</option>
+                            <option value={240}>4 hours</option>
+                            <option value={300}>5 hours</option>
+                            <option value={360}>6 hours</option>
+                            <option value={480}>Full Day (8h)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Label (optional)</label>
+                          <input
+                            type="text"
+                            value={newBlock.label}
+                            onChange={e => setNewBlock({ ...newBlock, label: e.target.value })}
+                            placeholder="e.g. Phone booking – Jane"
+                            className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090]"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        onClick={handleAddBlockedSlot}
+                        className="w-full py-3 rounded-xl bg-[#ff0090] text-white text-sm font-bold hover:bg-[#ff1a9b] transition-all"
+                      >
+                        Block This Time Slot
+                      </button>
+                    </div>
+
+                    {/* List existing blocks */}
+                    {blockedSlots.length > 0 ? (
+                      <div className="space-y-2">
+                        <p className="text-[10px] text-white/40 uppercase tracking-wider mb-3">Currently Blocked</p>
+                        {blockedSlots.map(slot => (
+                          <div key={slot.id} className="flex items-center justify-between p-3 rounded-xl bg-black/40 border border-white/5">
+                            <div>
+                              <p className="text-sm font-bold text-white">
+                                {new Date(slot.booking_date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                              </p>
+                              <p className="text-xs text-white/40">
+                                {slot.duration >= 60 ? `${Math.floor(slot.duration/60)}h${slot.duration%60 ? ` ${slot.duration%60}m` : ''}` : `${slot.duration}m`}
+                                {slot.label ? ` · ${slot.label}` : ''}
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => handleDeleteBlockedSlot(slot.id)}
+                              className="p-2 rounded-lg hover:bg-red-500/10 text-white/40 hover:text-red-500 transition-all"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-white/20 italic text-center py-4">No blocked slots. Add one above.</p>
+                    )}
                   </div>
 
                   <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">

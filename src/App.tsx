@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AdminPanel } from './components/AdminPanel';
 import { cn } from './lib/utils';
@@ -29,6 +29,11 @@ import { format } from 'date-fns';
 import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
+import {
+  getEffectiveDurationMinutes,
+  normalizeHairLengthSelection,
+  serviceSupportsHairLength,
+} from './shared/bookingRules';
 
 const socket = io();
 
@@ -47,7 +52,9 @@ export default function App() {
   const [bookingDate, setBookingDate] = useState<Date | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
-  const [customerPhone, setCustomerPhone] = useState(''); // ADDED: phone number
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [selectedLength, setSelectedLength] = useState<'Mid Back' | 'Waist Length' | 'Butt Length'>('Mid Back');
+  const [selectedColor, setSelectedColor] = useState('1B');
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -57,6 +64,7 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [successMode, setSuccessMode] = useState<'confirmed' | 'requested'>('confirmed');
   const [user, setUser] = useState<any>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -72,6 +80,7 @@ export default function App() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false); // Privacy policy modal
   const [googleClientId, setGoogleClientId] = useState('');
+  const googleButtonRef = useRef<HTMLDivElement>(null);
 
   // Auth & Data Fetching
   const fetchUser = async () => {
@@ -143,6 +152,15 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
+    if (user?.email) {
+      setCustomerEmail((current) => current || user.email);
+    }
+    if (user?.name) {
+      setCustomerName((current) => current || user.name);
+    }
+  }, [user]);
+
+  useEffect(() => {
     socket.on('booking:updated', () => {
       fetchBookedSlots();
       if (user) fetchMyBookings();
@@ -174,10 +192,21 @@ export default function App() {
     if (urlChecked) return;
     const params = new URLSearchParams(window.location.search);
     const sessionId = params.get('session_id');
+    const booking = params.get('booking');
     const direct = params.get('direct');
 
-    if (direct === 'true') {
+    if (booking === 'requested' || direct === 'true') {
+      setSuccessMode('requested');
       setShowSuccessModal(true);
+      fetchBookedSlots();
+      fetchMyBookings();
+      window.history.replaceState({}, '', window.location.pathname);
+      setUrlChecked(true);
+    } else if (booking === 'confirmed') {
+      setSuccessMode('confirmed');
+      setShowSuccessModal(true);
+      fetchBookedSlots();
+      fetchMyBookings();
       window.history.replaceState({}, '', window.location.pathname);
       setUrlChecked(true);
     } else if (sessionId) {
@@ -186,6 +215,7 @@ export default function App() {
         .then(res => res.json())
         .then(data => {
           if (data.success) {
+            setSuccessMode('confirmed');
             setShowSuccessModal(true);
             fetchBookedSlots();
             fetchMyBookings();
@@ -204,15 +234,20 @@ export default function App() {
 
   // Google Login Init
   useEffect(() => {
-    if (isAuthModalOpen && (window as any).google && googleClientId) {
-      (window as any).google.accounts.id.initialize({
+    const google = (window as any).google;
+    const buttonContainer = googleButtonRef.current;
+
+    if (isAuthModalOpen && google && googleClientId && buttonContainer) {
+      google.accounts.id.initialize({
         client_id: googleClientId,
         callback: handleGoogleLogin
       });
-      (window as any).google.accounts.id.renderButton(
-        document.getElementById("google-login-btn"),
-        { theme: "outline", size: "large", width: "100%" }
-      );
+      buttonContainer.innerHTML = '';
+      google.accounts.id.renderButton(buttonContainer, {
+        theme: 'outline',
+        size: 'large',
+        width: String(Math.min(Math.max(buttonContainer.clientWidth, 280), 360)),
+      });
     }
   }, [isAuthModalOpen, googleClientId]);
 
@@ -318,7 +353,53 @@ export default function App() {
     return m === 0 ? `${h}h` : `${h}h ${m}m`;
   };
 
-  const [bookingError, setBookingError] = useState(''); // ADDED: inline error state
+  const [bookingError, setBookingError] = useState('');
+  const lengthColorRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll to the length/color options when a service is selected
+  useEffect(() => {
+    if (selectedService && bookingStep === 1) {
+      setTimeout(() => {
+        lengthColorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 100);
+    }
+  }, [selectedService]);
+
+  const HAIR_COLORS = [
+    { code: '1B', label: '1B – Natural Black' },
+    { code: '2',  label: '2 – Dark Brown' },
+    { code: '4',  label: '4 – Medium Brown' },
+    { code: '27', label: '27 – Dark Blonde' },
+    { code: '30', label: '30 – Reddish Brown' },
+    { code: 'M51',label: 'M51 – Grey' },
+    { code: '350', label: '350 – Copper Red' },
+    { code: '613', label: '613 – Platinum Blonde' },
+    { code: '33',  label: '33 – Burgundy' },
+  ];
+
+  const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
+  const now = Date.now();
+  const upcomingBookings = useMemo(() => {
+    return myBookings
+      .filter((booking) => {
+        const bookingEnd = new Date(booking.booking_date).getTime() + booking.duration * 60 * 1000;
+        return booking.status !== 'cancelled' && booking.status !== 'completed' && bookingEnd >= now;
+      })
+      .sort((a, b) => new Date(a.booking_date).getTime() - new Date(b.booking_date).getTime());
+  }, [myBookings, now]);
+
+  const bookingHistory = useMemo(() => {
+    return myBookings
+      .filter((booking) => {
+        const bookingEnd = new Date(booking.booking_date).getTime() + booking.duration * 60 * 1000;
+        return booking.status === 'cancelled' || booking.status === 'completed' || bookingEnd < now;
+      })
+      .sort((a, b) => new Date(b.booking_date).getTime() - new Date(a.booking_date).getTime());
+  }, [myBookings, now]);
+
+  useEffect(() => {
+    setSelectedTime(null);
+  }, [bookingDate, selectedService?.id, selectedLength]);
 
   const handleBooking = async () => {
     setBookingError('');
@@ -362,9 +443,10 @@ export default function App() {
           serviceId: selectedService.id,
           customerName: trimmedName,
           customerEmail: customerEmail.trim().toLowerCase(),
-          customerPhone: trimmedPhone, // ADDED
+          customerPhone: trimmedPhone,
           date: isoDate,
-          userId: user?.id || null
+          hairLength: normalizeHairLengthSelection(selectedService, selectedLength) || undefined,
+          hairColor: selectedColor,
         }),
       });
 
@@ -433,7 +515,7 @@ export default function App() {
     const now = new Date();
     const slots: string[] = [];
     // ADDED: service duration in ms — slots where service would exceed closing time are excluded
-    const serviceDurationMs = (selectedService?.duration || 60) * 60 * 1000;
+    const serviceDurationMs = effectiveDuration * 60 * 1000;
 
     while (slotBase < slotEnd) {
       const slotFinishTime = slotBase.getTime() + serviceDurationMs;
@@ -447,7 +529,7 @@ export default function App() {
       slotBase.setHours(slotBase.getHours() + 1);
     }
     return slots;
-  }, [bookingDate, settings]);
+  }, [bookingDate, effectiveDuration, settings]);
 
   // ADDED: Show loading spinner while initial data loads
   if (isInitialLoading) {
@@ -492,6 +574,7 @@ export default function App() {
               {user?.isAdmin && (
                 <button
                   onClick={() => setIsAdminOpen(true)}
+                  data-testid="open-admin"
                   className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090] text-white text-sm font-bold hover:bg-[#ff33a3] hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 shadow-lg shadow-[#ff0090]/20"
                 >
                   <Settings size={16} />
@@ -502,6 +585,7 @@ export default function App() {
               {user ? (
                 <button 
                   onClick={() => setIsDashboardOpen(true)}
+                  data-testid="open-account"
                   className="flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 text-sm font-semibold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
                 >
                   <User size={16} />
@@ -521,6 +605,7 @@ export default function App() {
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
+                data-testid="open-booking"
                 className="px-6 py-2.5 rounded-full bg-[#ff0090] text-white text-sm font-semibold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-lg hover:shadow-[#ff0090]/40"
               >
                 Book Now
@@ -603,6 +688,7 @@ export default function App() {
                     setIsMenuOpen(false);
                     setIsAdminOpen(true);
                   }}
+                  data-testid="open-admin-mobile"
                   className="w-full py-4 rounded-2xl bg-[#ff0090] text-white text-xl font-bold flex items-center justify-center gap-3 hover:bg-[#ff33a3] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20"
                 >
                   <Settings size={24} />
@@ -616,6 +702,7 @@ export default function App() {
                     setIsMenuOpen(false);
                     setIsDashboardOpen(true);
                   }}
+                  data-testid="open-account-mobile"
                   className="w-full py-5 rounded-2xl border border-white/10 text-white text-xl font-bold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-3"
                 >
                   <User size={24} />
@@ -639,6 +726,7 @@ export default function App() {
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
+                data-testid="open-booking-mobile"
                 className="w-full py-5 rounded-2xl bg-[#ff0090] text-white text-xl font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
               >
                 Book Now
@@ -780,7 +868,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); }}
+              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -788,6 +876,7 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              data-testid="booking-modal"
               className="relative w-full max-w-2xl bg-[#151515] rounded-[32px] sm:rounded-[40px] shadow-2xl overflow-hidden border border-white/10 max-h-[90vh] flex flex-col"
             >
               <div className="flex flex-col md:flex-row h-full overflow-hidden">
@@ -812,7 +901,7 @@ export default function App() {
                   </div>
                   {/* UPDATED: $30 flat deposit + non-refundable notice */}
                   <div className="text-xs text-white/40 leading-relaxed space-y-1">
-                    <p>A <strong className="text-white">$30 flat deposit</strong> is required to secure your booking. The remaining balance is due at the time of service.</p>
+                    <p>A <strong className="text-white">$31.20 deposit</strong> is required to secure your booking (includes card processing fee). The remaining balance is due at the time of service.</p>
                     <p className="text-amber-400/60 font-semibold">⚠ Deposits are non-refundable.</p>
                   </div>
                 </div>
@@ -820,7 +909,7 @@ export default function App() {
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                   <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
@@ -833,14 +922,12 @@ export default function App() {
                         {services.map(s => (
                           <button
                             key={s.id}
-                            onClick={() => {
-                              setSelectedService(s);
-                              setBookingStep(2);
-                            }}
+                            onClick={() => setSelectedService(s)}
+                            data-testid={`booking-service-${s.id}`}
                             className={cn(
                               "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
-                              selectedService?.id === s.id 
-                                ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]" 
+                              selectedService?.id === s.id
+                                ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]"
                                 : "border-white/10 hover:border-[#ff0090]/40 hover:bg-white/5 text-white"
                             )}
                           >
@@ -850,11 +937,74 @@ export default function App() {
                                 {s.price === 0 ? "TBD" : formatPrice(s.price)}
                               </span>
                             </div>
-                            {/* FIXED: show human-readable duration e.g. "5h" instead of "300 mins" */}
                             <p className="text-xs text-white/50 mt-1">~{formatDuration(s.duration)}</p>
                           </button>
                         ))}
                       </div>
+
+                      {/* Length + Color options shown once a service is selected */}
+                      {selectedService && (
+                        <div ref={lengthColorRef} className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
+
+                          {/* Hair Length — only for applicable styles */}
+                          {serviceSupportsHairLength(selectedService) && (
+                            <div>
+                              <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Hair Length</p>
+                              <div className="grid grid-cols-3 gap-2">
+                                {(['Mid Back', 'Waist Length', 'Butt Length'] as const).map(len => (
+                                  <button
+                                    key={len}
+                                    onClick={() => setSelectedLength(len)}
+                                    data-testid={`booking-length-${len.toLowerCase().replace(/\s+/g, '-')}`}
+                                    className={cn(
+                                      "py-3 px-2 rounded-2xl border text-xs font-bold transition-all duration-200 text-center",
+                                      selectedLength === len
+                                        ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg"
+                                        : "border-white/10 bg-white/5 text-white/60 hover:border-[#ff0090]/40"
+                                    )}
+                                  >
+                                    {len}
+                                    {len !== 'Mid Back' && (
+                                      <span className="block text-[10px] opacity-70 mt-0.5">
+                                        +{len === 'Waist Length' ? '1h' : '2h'}
+                                      </span>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                              <p className="text-[10px] text-white/30 mt-2 pl-1">
+                                Estimated time: ~{formatDuration(effectiveDuration)}
+                              </p>
+                            </div>
+                          )}
+
+                          {/* Hair Color */}
+                          <div>
+                            <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Braiding Hair Color</p>
+                            <div className="relative">
+                              <select
+                                value={selectedColor}
+                                onChange={e => setSelectedColor(e.target.value)}
+                                className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none text-white appearance-none cursor-pointer pr-10"
+                              >
+                                {HAIR_COLORS.map(c => (
+                                  <option key={c.code} value={c.code}>{c.label}</option>
+                                ))}
+                              </select>
+                              <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-white/40">▼</div>
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => setBookingStep(2)}
+                            data-testid="booking-continue-service"
+                            className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-2 shadow-lg"
+                          >
+                            Continue to Date & Time
+                            <ArrowLeft size={18} className="rotate-180" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -863,6 +1013,7 @@ export default function App() {
                       <div className="flex items-center gap-3">
                         <button 
                           onClick={() => setBookingStep(1)}
+                          data-testid="booking-back-to-service"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                         >
                           <ArrowLeft size={20} />
@@ -875,6 +1026,9 @@ export default function App() {
                             selected={bookingDate}
                             onChange={(date) => setBookingDate(date)}
                             inline
+                            renderDayContents={(day, date) => (
+                              <span data-testid={date ? `booking-day-${format(date, 'yyyy-MM-dd')}` : undefined}>{day}</span>
+                            )}
                             minDate={new Date()}
                             dateFormat="MMMM d, yyyy"
                             showMonthDropdown={false}
@@ -896,8 +1050,8 @@ export default function App() {
                               {timeSlots.map(time => {
                                 // Use parseSlotToDate helper — avoids locale-dependent string parsing
                                 const slotStart = parseSlotToDate(bookingDate, time).getTime();
-                                const slotEnd = slotStart + (selectedService?.duration || 60) * 60 * 1000;
-                                
+                                const slotEnd = slotStart + effectiveDuration * 60 * 1000;
+
                                 const isBooked = bookedSlots.some(bs => {
                                   const bsStart = new Date(bs.booking_date).getTime();
                                   const bsEnd = bsStart + bs.duration * 60 * 1000;
@@ -911,6 +1065,7 @@ export default function App() {
                                     key={time}
                                     disabled={isBooked}
                                     onClick={() => setSelectedTime(time)}
+                                    data-testid={`booking-time-${format(parseSlotToDate(bookingDate, time), 'HH-mm')}`}
                                     className={cn(
                                       "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-300 hover:scale-[1.05] active:scale-[0.95]",
                                       selectedTime === time
@@ -931,6 +1086,7 @@ export default function App() {
                       <button 
                         disabled={!bookingDate || !selectedTime}
                         onClick={() => setBookingStep(3)}
+                        data-testid="booking-continue-date"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 mt-4 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
                       >
                         Continue
@@ -943,6 +1099,7 @@ export default function App() {
                       <div className="flex items-center gap-3">
                         <button 
                           onClick={() => setBookingStep(2)}
+                          data-testid="booking-back-to-date"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                         >
                           <ArrowLeft size={20} />
@@ -956,6 +1113,7 @@ export default function App() {
                             type="text"
                             value={customerName}
                             onChange={(e) => setCustomerName(e.target.value)}
+                            data-testid="booking-name"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="Jane Doe"
                             autoComplete="name"
@@ -967,6 +1125,7 @@ export default function App() {
                             type="email"
                             value={customerEmail}
                             onChange={(e) => setCustomerEmail(e.target.value)}
+                            data-testid="booking-email"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="jane@example.com"
                             autoComplete="email"
@@ -979,6 +1138,7 @@ export default function App() {
                             type="tel"
                             value={customerPhone}
                             onChange={(e) => setCustomerPhone(e.target.value)}
+                            data-testid="booking-phone"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="(404) 555-0123"
                             autoComplete="tel"
@@ -1018,12 +1178,11 @@ export default function App() {
                                 <span className="text-sm font-medium text-white">Starting Total</span>
                                 <span className="font-bold text-white">{formatPrice(selectedService!.price)}</span>
                               </div>
-                              {/* CHANGED: flat $30 deposit instead of 20% */}
                               <div className="flex justify-between items-center text-[#ff0090]">
-                                <span className="text-sm font-bold">Deposit Due Now (flat)</span>
-                                <span className="font-bold text-lg">$30</span>
+                                <span className="text-sm font-bold">Deposit Due Now</span>
+                                <span className="font-bold text-lg">$31.20</span>
                               </div>
-                              <p className="text-[10px] text-white/30 mt-1">Remaining balance due at appointment.</p>
+                              <p className="text-[10px] text-white/30 mt-1">Includes card processing fee. Remaining balance due at appointment.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
@@ -1036,7 +1195,7 @@ export default function App() {
                         <div className="flex items-start gap-2 pt-2 border-t border-white/5">
                           <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
                           <p className="text-[11px] text-amber-400/80 leading-relaxed">
-                            <span className="font-bold text-amber-400">Deposit Policy:</span> All deposits are{' '}
+                            <span className="font-bold text-amber-400">Deposit Policy:</span> The $31.20 deposit (includes processing fee) is{' '}
                             <span className="font-bold">non-refundable</span>. By proceeding, you acknowledge and agree
                             to this policy. Please ensure your selected date and time are correct before booking.
                             The remaining balance is due at the time of your appointment.
@@ -1054,6 +1213,7 @@ export default function App() {
                       <button
                         onClick={handleBooking}
                         disabled={isBookingLoading || !customerName.trim() || !customerEmail.trim() || !customerPhone.trim()}
+                        data-testid="booking-submit"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                       >
                         {isBookingLoading ? (
@@ -1404,7 +1564,13 @@ export default function App() {
               </div>
 
               <div className="space-y-6">
-                <div id="google-login-btn" className="w-full"></div>
+                <div className="flex justify-center">
+                  <div
+                    id="google-login-btn"
+                    ref={googleButtonRef}
+                    className="w-full max-w-[360px] min-h-[44px] flex justify-center"
+                  />
+                </div>
                 
                 <div className="relative">
                   <div className="absolute inset-0 flex items-center">
@@ -1475,6 +1641,7 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              data-testid="account-modal"
               className="relative w-full max-w-4xl bg-[#151515] rounded-[40px] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
             >
               <div className="p-8 border-b border-white/5 flex justify-between items-center bg-black/20">
@@ -1522,11 +1689,12 @@ export default function App() {
                   Upcoming Appointments
                 </h4>
 
-                {myBookings.length > 0 ? (
+                {upcomingBookings.length > 0 ? (
                   <div className="grid gap-4">
-                    {myBookings.map(booking => (
+                    {upcomingBookings.map(booking => (
                       <div 
                         key={booking.id}
+                        data-testid="account-booking-card"
                         className="p-6 rounded-3xl bg-black/40 border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6"
                       >
                         <div className="flex items-center gap-6">
@@ -1563,10 +1731,10 @@ export default function App() {
                             booking.status === 'confirmed' ? "bg-emerald-500/10 text-emerald-500" :
                             booking.status === 'cancelled' ? "bg-red-500/10 text-red-500" :
                             "bg-amber-500/10 text-amber-500"
-                          )}>
+                          )} data-testid="account-booking-status">
                             {booking.status}
                           </span>
-                          {booking.status === 'confirmed' && (
+                          {(booking.status === 'confirmed' || booking.status === 'pending') && (
                             <button 
                               onClick={() => cancelBooking(booking.id)}
                               className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 ml-auto sm:ml-0"
@@ -1583,7 +1751,7 @@ export default function App() {
                     <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-6">
                       <Calendar size={32} className="text-white/20" />
                     </div>
-                    <p className="text-white/40 font-medium">No appointments found</p>
+                    <p className="text-white/40 font-medium">No upcoming appointments</p>
                     <button 
                       onClick={() => {
                         setIsDashboardOpen(false);
@@ -1593,6 +1761,63 @@ export default function App() {
                     >
                       Book your first session
                     </button>
+                  </div>
+                )}
+
+                {bookingHistory.length > 0 && (
+                  <div className="mt-10">
+                    <h4 className="text-lg font-bold mb-6 flex items-center gap-2">
+                      <Clock size={20} className="text-white/40" />
+                      Past & Closed Appointments
+                    </h4>
+                    <div className="grid gap-4">
+                      {bookingHistory.map(booking => (
+                        <div
+                          key={booking.id}
+                          data-testid="account-booking-history-card"
+                          className="p-6 rounded-3xl bg-black/20 border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6"
+                        >
+                          <div className="flex items-center gap-6">
+                            <div className="w-14 h-14 rounded-2xl bg-white/5 flex items-center justify-center text-white/30 shrink-0">
+                              <Scissors size={28} />
+                            </div>
+                            <div>
+                              <h5 className="font-bold text-white text-lg">{booking.service_name}</h5>
+                              <div className="flex flex-wrap gap-4 mt-1">
+                                <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                  <Calendar size={12} />
+                                  {new Date(booking.booking_date).toLocaleString('en-US', {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    year: 'numeric',
+                                    hour: 'numeric',
+                                    minute: '2-digit'
+                                  })}
+                                </span>
+                                <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                  <Clock size={12} />
+                                  {(() => {
+                                    const h = Math.floor(booking.duration / 60);
+                                    const m = booking.duration % 60;
+                                    return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+                                  })()}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <span className={cn(
+                            "px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest",
+                            booking.status === 'completed'
+                              ? "bg-white/10 text-white/60"
+                              : booking.status === 'cancelled'
+                                ? "bg-red-500/10 text-red-500"
+                                : "bg-white/10 text-white/50"
+                          )} data-testid="account-booking-history-status">
+                            {booking.status === 'confirmed' || booking.status === 'pending' ? 'past' : booking.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1699,14 +1924,19 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              data-testid="booking-success-modal"
               className="relative w-full max-w-md bg-[#151515] rounded-[40px] p-10 text-center border border-white/10 shadow-2xl"
             >
               <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-8">
                 <CheckCircle2 size={40} className="text-emerald-500" />
               </div>
-              <h3 className="text-3xl font-serif font-medium mb-4">Booking Confirmed!</h3>
+              <h3 className="text-3xl font-serif font-medium mb-4">
+                {successMode === 'requested' ? 'Request Received!' : 'Booking Confirmed!'}
+              </h3>
               <p className="text-white/60 mb-8 leading-relaxed">
-                Thank you for choosing Black Diamond Braids. We've received your request and will contact you shortly with the final details.
+                {successMode === 'requested'
+                  ? "We've received your consultation request and will contact you shortly to confirm the final details."
+                  : "Your deposit was received and your appointment is now confirmed. Check your email for the appointment details and policy reminders."}
               </p>
               <button 
                 onClick={() => setShowSuccessModal(false)}
