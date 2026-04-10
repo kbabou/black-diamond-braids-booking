@@ -81,19 +81,20 @@ test('paid services must be at least the configured deposit amount', () => {
 
 test('business hours normalization rejects malformed schedules', () => {
   const valid = normalizeBusinessHours({
-    0: { start: '09:00', end: '17:00', active: false },
-    1: { start: '09:00', end: '17:00', active: true },
-    2: { start: '09:00', end: '17:00', active: true },
-    3: { start: '09:00', end: '17:00', active: true },
-    4: { start: '09:00', end: '17:00', active: true },
-    5: { start: '09:00', end: '17:00', active: true },
-    6: { start: '09:00', end: '17:00', active: true },
+    0: { start: '09:00', latest_start: '16:00', end: '17:00', active: false },
+    1: { start: '09:00', latest_start: '16:00', end: '17:00', active: true },
+    2: { start: '09:00', latest_start: '16:00', end: '17:00', active: true },
+    3: { start: '09:00', latest_start: '16:00', end: '17:00', active: true },
+    4: { start: '09:00', latest_start: '16:00', end: '17:00', active: true },
+    5: { start: '09:00', latest_start: '16:00', end: '17:00', active: true },
+    6: { start: '09:00', latest_start: '16:00', end: '17:00', active: true },
   });
   const invalid = normalizeBusinessHours({
-    0: { start: '18:00', end: '09:00', active: true },
+    0: { start: '09:00', latest_start: '18:00', end: '17:00', active: true },
   });
 
   assert.ok(valid);
   assert.equal(valid?.[1].start, '09:00');
+  assert.equal(valid?.[1].latest_start, '16:00');
   assert.equal(invalid, null);
 });

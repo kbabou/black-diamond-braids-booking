@@ -299,13 +299,13 @@ const settingsCount = db.prepare("SELECT COUNT(*) as count FROM settings").get()
 if (settingsCount.count === 0) {
   const insertSetting = db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
   insertSetting.run("business_hours", JSON.stringify({
-    1: { start: "09:00", end: "20:00", active: true },
-    2: { start: "09:00", end: "20:00", active: true },
-    3: { start: "09:00", end: "20:00", active: true },
-    4: { start: "09:00", end: "20:00", active: true },
-    5: { start: "09:00", end: "20:00", active: true },
-    6: { start: "09:00", end: "20:00", active: true },
-    0: { start: "09:00", end: "20:00", active: false }
+    1: { start: "09:00", latest_start: "20:00", end: "20:00", active: true },
+    2: { start: "09:00", latest_start: "20:00", end: "20:00", active: true },
+    3: { start: "09:00", latest_start: "20:00", end: "20:00", active: true },
+    4: { start: "09:00", latest_start: "20:00", end: "20:00", active: true },
+    5: { start: "09:00", latest_start: "20:00", end: "20:00", active: true },
+    6: { start: "09:00", latest_start: "20:00", end: "20:00", active: true },
+    0: { start: "09:00", latest_start: "20:00", end: "20:00", active: false }
   }));
 }
 // Seed buffer_minutes setting if not exists
@@ -800,14 +800,21 @@ function isSlotAvailable(
       if (!dayConfig || !dayConfig.active) return false;
 
       const [startH, startM] = dayConfig.start.split(':').map(Number);
+      const [latestStartH, latestStartM] = dayConfig.latest_start.split(':').map(Number);
       const [endH, endM] = dayConfig.end.split(':').map(Number);
 
       const dayStart = new Date(date);
       dayStart.setHours(startH, startM, 0, 0);
+      const latestBookingStart = new Date(date);
+      latestBookingStart.setHours(latestStartH, latestStartM, 0, 0);
       const dayEnd = new Date(date);
       dayEnd.setHours(endH, endM, 0, 0);
 
-      if (requestedStart < dayStart.getTime() || requestedEnd > dayEnd.getTime()) {
+      if (
+        requestedStart < dayStart.getTime() ||
+        requestedStart > latestBookingStart.getTime() ||
+        requestedEnd > dayEnd.getTime()
+      ) {
         return false;
       }
     } catch (e) {
@@ -1439,8 +1446,8 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   }
 
   const normalizedHairLength = normalizeHairLengthSelection(service, hairLength);
-  if (serviceSupportsHairLength(service) && hairLength && !normalizedHairLength) {
-    return res.status(400).json({ error: "Please select a valid hair length." });
+  if (serviceSupportsHairLength(service) && !normalizedHairLength) {
+    return res.status(400).json({ error: "Please select your hair length before booking." });
   }
 
   const effectiveDuration = getEffectiveDurationMinutes(service, normalizedHairLength);

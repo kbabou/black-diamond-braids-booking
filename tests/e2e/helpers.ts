@@ -70,12 +70,15 @@ export async function fillBookingDetails(
 
 export async function completeBookingFlow(
   page: Page,
-  details: { serviceName: string; date: string; time: string; name: string; email: string; phone: string },
+  details: { serviceName: string; date: string; time: string; name: string; email: string; phone: string; hairLength?: 'Mid Back' | 'Waist Length' | 'Butt Length' },
 ) {
   await openBookingModal(page);
   await page.getByTestId('booking-modal').getByRole('button', {
     name: new RegExp(`^${escapeRegExp(details.serviceName)}\\b`, 'i'),
   }).click();
+  if (details.hairLength) {
+    await page.getByTestId(`booking-length-${details.hairLength.toLowerCase().replace(/\s+/g, '-')}`).click();
+  }
   await page.getByTestId('booking-continue-service').click();
   await chooseBookingDate(page, details.date);
   await chooseTime(page, details.time);

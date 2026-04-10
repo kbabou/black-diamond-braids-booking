@@ -126,7 +126,7 @@ export function normalizeBusinessHours(value: unknown) {
     return null;
   }
 
-  const normalized: Record<number, { start: string; end: string; active: boolean }> = {};
+  const normalized: Record<number, { start: string; latest_start: string; end: string; active: boolean }> = {};
 
   for (let day = 0; day <= 6; day += 1) {
     const rawDay = (value as Record<string, unknown>)[String(day)] ?? (value as Record<number, unknown>)[day];
@@ -137,9 +137,10 @@ export function normalizeBusinessHours(value: unknown) {
 
     const start = (rawDay as Record<string, unknown>).start;
     const end = (rawDay as Record<string, unknown>).end;
+    const latestStart = (rawDay as Record<string, unknown>).latest_start ?? end;
     const active = Boolean((rawDay as Record<string, unknown>).active);
 
-    if (!isValidTimeString(start) || !isValidTimeString(end)) {
+    if (!isValidTimeString(start) || !isValidTimeString(end) || !isValidTimeString(latestStart)) {
       return null;
     }
 
@@ -147,7 +148,11 @@ export function normalizeBusinessHours(value: unknown) {
       return null;
     }
 
-    normalized[day] = { start, end, active };
+    if (active && (latestStart < start || latestStart > end)) {
+      return null;
+    }
+
+    normalized[day] = { start, latest_start: latestStart, end, active };
   }
 
   return normalized;

@@ -30,12 +30,14 @@ import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
 import {
+  HAIR_LENGTH_OPTIONS,
   getEffectivePriceCents,
   getEffectiveDurationMinutes,
   getHairLengthExtraPriceCents,
   normalizeHairLengthSelection,
   serviceSupportsHairLength,
 } from './shared/bookingRules';
+import type { HairLengthOption } from './shared/bookingRules';
 
 const socket = io();
 
@@ -55,7 +57,7 @@ export default function App() {
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [selectedLength, setSelectedLength] = useState<'Mid Back' | 'Waist Length' | 'Butt Length'>('Mid Back');
+  const [selectedLength, setSelectedLength] = useState<HairLengthOption | null>(null);
   const [selectedColor, setSelectedColor] = useState('1B');
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
@@ -367,6 +369,10 @@ export default function App() {
     }
   }, [selectedService]);
 
+  useEffect(() => {
+    setSelectedLength(null);
+  }, [selectedService?.id]);
+
   const HAIR_COLORS = [
     { code: '1B', label: '1B – Natural Black' },
     { code: '2',  label: '2 – Dark Brown' },
@@ -382,6 +388,7 @@ export default function App() {
   const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
   const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength);
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
+  const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
     return myBookings
@@ -508,11 +515,14 @@ export default function App() {
     if (!dayConfig || !dayConfig.active) return [];
 
     const [startH, startM] = dayConfig.start.split(':').map(Number);
+    const [latestStartH, latestStartM] = (dayConfig.latest_start || dayConfig.end).split(':').map(Number);
     const [endH, endM] = dayConfig.end.split(':').map(Number);
 
     // Build slots anchored to bookingDate (not today's date) to avoid DST/date bugs
     const slotBase = new Date(bookingDate);
     slotBase.setHours(startH, startM, 0, 0);
+    const latestBookingStart = new Date(bookingDate);
+    latestBookingStart.setHours(latestStartH, latestStartM, 0, 0);
     const slotEnd = new Date(bookingDate);
     slotEnd.setHours(endH, endM, 0, 0);
 
@@ -524,10 +534,11 @@ export default function App() {
     while (slotBase < slotEnd) {
       const slotFinishTime = slotBase.getTime() + serviceDurationMs;
       const isPast = slotBase <= now;
+      const respectsLatestStart = slotBase.getTime() <= latestBookingStart.getTime();
       // FIXED: slot is only valid if the ENTIRE service fits within business hours
       const fitsInHours = slotFinishTime <= slotEnd.getTime();
 
-      if (!isPast && fitsInHours) {
+      if (!isPast && respectsLatestStart && fitsInHours) {
         slots.push(slotBase.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
       }
       slotBase.setHours(slotBase.getHours() + 1);
@@ -872,7 +883,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -913,7 +924,7 @@ export default function App() {
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                   <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength('Mid Back'); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
@@ -955,7 +966,7 @@ export default function App() {
                             <div>
                               <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Hair Length</p>
                               <div className="grid grid-cols-3 gap-2">
-                                {(['Mid Back', 'Waist Length', 'Butt Length'] as const).map(len => {
+                                {HAIR_LENGTH_OPTIONS.map(len => {
                                   const extraPrice = getHairLengthExtraPriceCents(selectedService, len);
                                   const extraTime = getEffectiveDurationMinutes(selectedService, len) - Number(selectedService?.duration || 0);
                                   return (
@@ -981,7 +992,9 @@ export default function App() {
                                 })}
                               </div>
                               <p className="text-[10px] text-white/30 mt-2 pl-1">
-                                Estimated total: {formatPrice(effectiveServicePrice)} • Estimated time: ~{formatDuration(effectiveDuration)}
+                                {selectedLength
+                                  ? `Estimated total: ${formatPrice(effectiveServicePrice)} • Estimated time: ~${formatDuration(effectiveDuration)}`
+                                  : 'Choose a hair length to see your exact total and appointment time.'}
                               </p>
                             </div>
                           )}
@@ -1006,7 +1019,8 @@ export default function App() {
                           <button
                             onClick={() => setBookingStep(2)}
                             data-testid="booking-continue-service"
-                            className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-2 shadow-lg"
+                            disabled={serviceSupportsHairLength(selectedService) && !selectedLength}
+                            className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 disabled:hover:scale-100"
                           >
                             Continue to Date & Time
                             <ArrowLeft size={18} className="rotate-180" />
@@ -1054,6 +1068,10 @@ export default function App() {
                         {bookingDate && (
                           <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
                             <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
+                            <div className="rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-xs text-white/50">
+                              Times must fit the full <span className="font-semibold text-white">~{formatDuration(effectiveDuration)}</span> appointment.
+                              If a later booking or blocked slot starts before your service would end, that earlier start time will also be unavailable.
+                            </div>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                               {timeSlots.map(time => {
                                 // Use parseSlotToDate helper — avoids locale-dependent string parsing
@@ -1154,6 +1172,16 @@ export default function App() {
                           <p className="text-[10px] text-white/30 mt-1 pl-1">We may text you for appointment details or confirmation.</p>
                         </div>
                       </div>
+
+                      {isBohoStyle && (
+                        <div className="p-4 rounded-2xl bg-[#ff0090]/8 border border-[#ff0090]/20 space-y-1.5">
+                          <p className="text-xs font-bold text-[#ff0090] uppercase tracking-widest">Boho Hair Notice</p>
+                          <p className="text-sm text-white/75 leading-relaxed">
+                            We provide the braiding hair only. <span className="font-semibold text-white">Boho curly hair is not provided</span>,
+                            so please bring your preferred boho hair to your appointment.
+                          </p>
+                        </div>
+                      )}
 
                       {/* ADDED: Tangle-free & grace period notice */}
                       <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-2">
@@ -1401,11 +1429,11 @@ export default function App() {
               </div>
               {/* Desktop: absolute badge; Mobile: inline block below image */}
               <div className="hidden sm:flex absolute bottom-0 right-0 w-40 h-40 bg-[#ff0090] rounded-[32px] p-6 flex-col justify-center text-white shadow-2xl">
-                <span className="text-4xl font-serif font-bold mb-1">6+</span>
+                <span className="text-4xl font-serif font-bold mb-1">9+</span>
                 <span className="text-xs font-bold uppercase tracking-widest opacity-80">Years of Experience</span>
               </div>
               <div className="sm:hidden mt-4 inline-flex items-center gap-3 bg-[#ff0090] rounded-2xl px-5 py-3 text-white shadow-xl">
-                <span className="text-2xl font-serif font-bold">6+</span>
+                <span className="text-2xl font-serif font-bold">9+</span>
                 <span className="text-xs font-bold uppercase tracking-widest opacity-90">Years Experience</span>
               </div>
             </div>

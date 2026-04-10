@@ -737,7 +737,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                     </div>
                     <div className="space-y-6">
                       {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((dayName, idx) => {
-                        const dayData = localBusinessHours?.[idx] || { start: "09:00", end: "20:00", active: true };
+                        const dayData = localBusinessHours?.[idx] || { start: "09:00", latest_start: "20:00", end: "20:00", active: true };
                         return (
                           <div key={dayName} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-black/40 border border-white/5">
                             <div className="flex items-center gap-4">
@@ -760,26 +760,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                             </div>
                             
                             {dayData.active ? (
-                              <div className="flex items-center gap-3">
-                                <input 
-                                  type="time"
-                                  value={dayData.start}
-                                  onChange={e => setLocalBusinessHours({ 
-                                    ...localBusinessHours, 
-                                    [idx]: { ...dayData, start: e.target.value } 
-                                  })}
-                                  className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
-                                />
-                                <span className="text-white/20">to</span>
-                                <input 
-                                  type="time"
-                                  value={dayData.end}
-                                  onChange={e => setLocalBusinessHours({ 
-                                    ...localBusinessHours, 
-                                    [idx]: { ...dayData, end: e.target.value } 
-                                  })}
-                                  className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
-                                />
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full sm:w-auto">
+                                <div>
+                                  <label className="text-[10px] text-white/35 uppercase tracking-wider mb-1 block">Start</label>
+                                  <input 
+                                    type="time"
+                                    value={dayData.start}
+                                    onChange={e => setLocalBusinessHours({ 
+                                      ...localBusinessHours, 
+                                      [idx]: { ...dayData, start: e.target.value } 
+                                    })}
+                                    className="w-full bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] text-white/35 uppercase tracking-wider mb-1 block">Latest Start</label>
+                                  <input 
+                                    type="time"
+                                    value={dayData.latest_start || dayData.end}
+                                    onChange={e => setLocalBusinessHours({ 
+                                      ...localBusinessHours, 
+                                      [idx]: { ...dayData, latest_start: e.target.value } 
+                                    })}
+                                    className="w-full bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[10px] text-white/35 uppercase tracking-wider mb-1 block">End</label>
+                                  <input 
+                                    type="time"
+                                    value={dayData.end}
+                                    onChange={e => setLocalBusinessHours({ 
+                                      ...localBusinessHours, 
+                                      [idx]: { ...dayData, end: e.target.value } 
+                                    })}
+                                    className="w-full bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white"
+                                  />
+                                </div>
                               </div>
                             ) : (
                               <span className="text-xs text-white/20 italic">Closed</span>
@@ -787,6 +804,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           </div>
                         );
                       })}
+                      <p className="text-xs text-white/35 leading-relaxed">
+                        <span className="font-semibold text-white/60">Latest Start</span> is the last time a new appointment can begin.
+                        <span className="font-semibold text-white/60"> End</span> is when all work must be finished.
+                        Example: set <span className="font-semibold text-white/60">Latest Start</span> to <span className="font-semibold text-white/60">06:00 PM</span> and
+                        <span className="font-semibold text-white/60"> End</span> to <span className="font-semibold text-white/60">09:00 PM</span> if you want clients to finish late but never start after 6.
+                      </p>
                     </div>
                   </div>
 

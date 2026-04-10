@@ -64,6 +64,8 @@ test('hair length changes availability for long services', async ({ page }) => {
 
   await openBookingModal(page);
   await page.getByTestId('booking-modal').getByRole('button', { name: /^Medium Knotless Braids\b/i }).click();
+  await expect(page.getByTestId('booking-continue-service')).toBeDisabled();
+  await page.getByTestId('booking-length-mid-back').click();
   await page.getByTestId('booking-continue-service').click();
   await chooseBookingDate(page, bookingDate);
   await expect(page.getByRole('button', { name: '03:00 PM', exact: true })).toBeVisible();
@@ -79,6 +81,7 @@ test('hair length changes availability for long services', async ({ page }) => {
 test('hair length options show the extra charge for configured styles', async ({ page }) => {
   await openBookingModal(page);
   await page.getByTestId('booking-modal').getByRole('button', { name: /^Medium Boho Knotless\b/i }).click();
+  await expect(page.getByTestId('booking-continue-service')).toBeDisabled();
   await expect(page.getByTestId('booking-length-mid-back')).toContainText('Starting price');
   await expect(page.getByTestId('booking-length-waist-length')).toContainText('+$30');
   await expect(page.getByTestId('booking-length-waist-length')).toContainText('+1h');
