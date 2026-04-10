@@ -76,6 +76,16 @@ test('hair length changes availability for long services', async ({ page }) => {
   await expect(page.getByRole('button', { name: '03:00 PM', exact: true })).toHaveCount(0);
 });
 
+test('hair length options show the extra charge for configured styles', async ({ page }) => {
+  await openBookingModal(page);
+  await page.getByTestId('booking-modal').getByRole('button', { name: /^Medium Boho Knotless\b/i }).click();
+  await expect(page.getByTestId('booking-length-mid-back')).toContainText('Starting price');
+  await expect(page.getByTestId('booking-length-waist-length')).toContainText('+$30');
+  await expect(page.getByTestId('booking-length-waist-length')).toContainText('+1h');
+  await expect(page.getByTestId('booking-length-butt-length')).toContainText('+$60');
+  await expect(page.getByTestId('booking-length-butt-length')).toContainText('+2h');
+});
+
 test('custom consultation requests remain pending in customer account', async ({ page }) => {
   await loginAs(page, 'customer', { email: 'custom-customer@example.com', name: 'Custom Customer' });
 

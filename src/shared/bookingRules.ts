@@ -4,8 +4,6 @@ export const DEPOSIT_AMOUNT_CENTS = 3120;
 export const HAIR_LENGTH_OPTIONS = ['Mid Back', 'Waist Length', 'Butt Length'] as const;
 
 export type HairLengthOption = (typeof HAIR_LENGTH_OPTIONS)[number];
-
-const LENGTH_EXCLUDED_KEYWORDS = ['bob', 'men', 'kid', 'child', 'boy', 'girl'];
 const LENGTH_EXTRA_MINUTES: Record<HairLengthOption, number> = {
   'Mid Back': 0,
   'Waist Length': 60,
@@ -16,12 +14,47 @@ type ServiceLike = {
   name?: string | null;
   category?: string | null;
   duration?: number | null;
+  description?: string | null;
+  price?: number | null;
 };
 
+type HairLengthPricing = Record<HairLengthOption, number>;
+
+const LENGTH_PRICE_PATTERN =
+  /Waist\s*\(w\)\s*:\s*\$(\d+(?:\.\d{1,2})?)\s*\|\s*Bud\s*\((?:b|bt|butt)\)\s*:\s*\$(\d+(?:\.\d{1,2})?)/i;
+
+function dollarsToCents(value: string): number {
+  return Math.round(Number.parseFloat(value) * 100);
+}
+
+export function getHairLengthPricing(
+  service: ServiceLike | null | undefined,
+): HairLengthPricing | null {
+  if (!service) return null;
+
+  const basePrice = Number(service.price);
+  const description = String(service.description || '');
+  const match = description.match(LENGTH_PRICE_PATTERN);
+
+  if (!Number.isFinite(basePrice) || basePrice <= 0 || !match) {
+    return null;
+  }
+
+  const waistPrice = dollarsToCents(match[1]);
+  const buttPrice = dollarsToCents(match[2]);
+  if (waistPrice < basePrice || buttPrice < waistPrice) {
+    return null;
+  }
+
+  return {
+    'Mid Back': basePrice,
+    'Waist Length': waistPrice,
+    'Butt Length': buttPrice,
+  };
+}
+
 export function serviceSupportsHairLength(service: ServiceLike | null | undefined): boolean {
-  if (!service) return false;
-  const haystack = `${service.name || ''} ${service.category || ''}`.toLowerCase();
-  return !LENGTH_EXCLUDED_KEYWORDS.some((keyword) => haystack.includes(keyword));
+  return getHairLengthPricing(service) !== null;
 }
 
 export function normalizeHairLengthSelection(
@@ -43,6 +76,33 @@ export function getHairLengthExtraMinutes(
 ): number {
   const normalized = normalizeHairLengthSelection(service, hairLength);
   return normalized ? LENGTH_EXTRA_MINUTES[normalized] : 0;
+}
+
+export function getHairLengthExtraPriceCents(
+  service: ServiceLike | null | undefined,
+  hairLength: string | null | undefined,
+): number {
+  const normalized = normalizeHairLengthSelection(service, hairLength);
+  const pricing = getHairLengthPricing(service);
+  if (!normalized || !pricing) {
+    return 0;
+  }
+
+  return pricing[normalized] - pricing['Mid Back'];
+}
+
+export function getEffectivePriceCents(
+  service: ServiceLike | null | undefined,
+  hairLength: string | null | undefined,
+): number {
+  const basePrice = Number(service?.price || 0);
+  const normalized = normalizeHairLengthSelection(service, hairLength);
+  const pricing = getHairLengthPricing(service);
+  if (!normalized || !pricing) {
+    return basePrice;
+  }
+
+  return pricing[normalized];
 }
 
 export function getEffectiveDurationMinutes(

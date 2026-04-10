@@ -30,7 +30,9 @@ import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
 import {
+  getEffectivePriceCents,
   getEffectiveDurationMinutes,
+  getHairLengthExtraPriceCents,
   normalizeHairLengthSelection,
   serviceSupportsHairLength,
 } from './shared/bookingRules';
@@ -378,6 +380,8 @@ export default function App() {
   ];
 
   const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
+  const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength);
+  const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
     return myBookings
@@ -951,7 +955,10 @@ export default function App() {
                             <div>
                               <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Hair Length</p>
                               <div className="grid grid-cols-3 gap-2">
-                                {(['Mid Back', 'Waist Length', 'Butt Length'] as const).map(len => (
+                                {(['Mid Back', 'Waist Length', 'Butt Length'] as const).map(len => {
+                                  const extraPrice = getHairLengthExtraPriceCents(selectedService, len);
+                                  const extraTime = getEffectiveDurationMinutes(selectedService, len) - Number(selectedService?.duration || 0);
+                                  return (
                                   <button
                                     key={len}
                                     onClick={() => setSelectedLength(len)}
@@ -964,16 +971,17 @@ export default function App() {
                                     )}
                                   >
                                     {len}
-                                    {len !== 'Mid Back' && (
-                                      <span className="block text-[10px] opacity-70 mt-0.5">
-                                        +{len === 'Waist Length' ? '1h' : '2h'}
-                                      </span>
-                                    )}
+                                    <span className="block text-[10px] opacity-70 mt-0.5">
+                                      {len === 'Mid Back'
+                                        ? 'Starting price'
+                                        : `+${formatPrice(extraPrice)} • +${formatDuration(extraTime)}`}
+                                    </span>
                                   </button>
-                                ))}
+                                  );
+                                })}
                               </div>
                               <p className="text-[10px] text-white/30 mt-2 pl-1">
-                                Estimated time: ~{formatDuration(effectiveDuration)}
+                                Estimated total: {formatPrice(effectiveServicePrice)} • Estimated time: ~{formatDuration(effectiveDuration)}
                               </p>
                             </div>
                           )}
@@ -1175,9 +1183,19 @@ export default function App() {
                           {selectedService!.price > 0 ? (
                             <>
                               <div className="flex justify-between items-center mb-2">
-                                <span className="text-sm font-medium text-white">Starting Total</span>
-                                <span className="font-bold text-white">{formatPrice(selectedService!.price)}</span>
+                                <span className="text-sm font-medium text-white">Service Total</span>
+                                <span className="font-bold text-white">{formatPrice(effectiveServicePrice)}</span>
                               </div>
+                              {serviceSupportsHairLength(selectedService) && (
+                                <div className="flex justify-between items-center text-xs text-white/55 mb-2">
+                                  <span>{selectedLength}</span>
+                                  <span>
+                                    {selectedLengthExtraPrice > 0
+                                      ? `Starting price + ${formatPrice(selectedLengthExtraPrice)}`
+                                      : 'Included in starting price'}
+                                  </span>
+                                </div>
+                              )}
                               <div className="flex justify-between items-center text-[#ff0090]">
                                 <span className="text-sm font-bold">Deposit Due Now</span>
                                 <span className="font-bold text-lg">$31.20</span>

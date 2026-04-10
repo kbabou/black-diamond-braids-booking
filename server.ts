@@ -17,6 +17,7 @@ import { Server } from "socket.io";
 import {
   DEPOSIT_AMOUNT_CENTS,
   getEffectiveDurationMinutes,
+  getEffectivePriceCents,
   isServicePriceCompatibleWithDeposit,
   normalizeBusinessHours,
   normalizeHairLengthSelection,
@@ -1347,6 +1348,7 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
 // ──────────────────────────────────────────────────
 function insertBookingRecord({
   service,
+  servicePriceCents,
   serviceId,
   userId,
   customerName,
@@ -1360,6 +1362,7 @@ function insertBookingRecord({
   hairColor,
 }: {
   service?: any;
+  servicePriceCents?: number | null;
   serviceId: number;
   userId: number | null;
   customerName: string;
@@ -1392,7 +1395,7 @@ function insertBookingRecord({
     serviceId,
     userId,
     service?.name || null,
-    service?.price ?? null,
+    servicePriceCents ?? service?.price ?? null,
     customerName,
     customerEmail,
     customerPhone,
@@ -1441,6 +1444,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   }
 
   const effectiveDuration = getEffectiveDurationMinutes(service, normalizedHairLength);
+  const effectiveServicePrice = getEffectivePriceCents(service, normalizedHairLength);
   const bookingUserId = authUser ? Number(authUser.id) : null;
   const bookingEmail = authUser ? String(authUser.email).toLowerCase() : requestedEmail;
 
@@ -1463,6 +1467,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         }
         insertBookingRecord({
           service,
+          servicePriceCents: effectiveServicePrice,
           serviceId: parsedServiceId,
           userId: bookingUserId,
           customerName: safeCustomerName,
@@ -1506,6 +1511,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         }
         insertBookingRecord({
           service,
+          servicePriceCents: effectiveServicePrice,
           serviceId: parsedServiceId,
           userId: bookingUserId,
           customerName: safeCustomerName,
@@ -1558,7 +1564,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
       metadata: {
         serviceId: String(parsedServiceId),
         serviceName: String(service.name),
-        servicePrice: String(service.price),
+        servicePrice: String(effectiveServicePrice),
         customerName: safeCustomerName,
         customerEmail: bookingEmail,
         customerPhone: safeCustomerPhone,
@@ -1627,8 +1633,8 @@ app.get("/api/booking-confirm", async (req, res) => {
             insertBookingRecord({
               service: service || {
                 name: serviceName || 'Hair Service',
-                price: servicePrice ? Number(servicePrice) : null,
               },
+              servicePriceCents: servicePrice ? Number(servicePrice) : null,
               serviceId: parsedServiceId,
               userId: userIdVal,
               customerName: sanitizeString(customerName || '', 120),
@@ -1740,8 +1746,8 @@ app.post("/api/stripe-webhook", async (req, res) => {
           insertBookingRecord({
             service: service || {
               name: serviceName || 'Hair Service',
-              price: servicePrice ? Number(servicePrice) : null,
             },
+            servicePriceCents: servicePrice ? Number(servicePrice) : null,
             serviceId: parsedServiceId,
             userId: userIdVal,
             customerName: sanitizeString(customerName || '', 120),
