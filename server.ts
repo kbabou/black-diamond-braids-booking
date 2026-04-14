@@ -208,7 +208,7 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Small/Medium Knotless Braids",
-    "Small/Medium knotless braids — a fuller, detailed look. Starting at $220 | Waist (w): $250 | Bud (b): $255. Price depends on length.",
+    "Small/Medium knotless braids — a fuller, detailed look. Starting at $220 | Waist (w): $250 | Bud (b): $280.",
     22000, 330, "Knotless"
   );
   insert.run(
@@ -233,7 +233,7 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Small Boho Knotless",
-    "Small boho knotless braids — the most detailed boho style. Starting at $250 | Waist (w): $280 | Bud (b): $320.",
+    "Small boho knotless braids — the most detailed boho style. Starting at $250 | Waist (w): $280 | Bud (b): $310.",
     25000, 420, "Knotless"
   );
 
@@ -253,12 +253,6 @@ if (serviceCount.count === 0) {
     "Small Fulani braids with fine detail. Starting at $220 | Waist (w): $250 | Bud (b): $280.",
     22000, 330, "Fulani"
   );
-  insert.run(
-    "Small Boho Fulani Braids",
-    "Small boho Fulani braids — maximum detail + boho ends. Starting at $240 | Waist (w): $280 | Bud (b): $300.",
-    24000, 360, "Fulani"
-  );
-
   // ── TWISTS ────────────────────────────────────────────────
   insert.run(
     "Passion Twist",
@@ -267,14 +261,34 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Senegalese Twist",
-    "Classic Senegalese twists. All prices depend on length. Starting price.",
+    "Classic Senegalese twists. Starting at $200 | Waist (w): $230 | Bud (b): $260.",
     20000, 350, "Twists"
+  );
+  insert.run(
+    "Kinky Twists",
+    "Two-strand twists with a more textured, coiled appearance, using Marley or Afro-kinky hair.",
+    20000, 120, "Twists"
+  );
+  insert.run(
+    "Boho Bob",
+    "Summer is a great time to try new hairstyles, like the easy-to-wear Boho Bob Knotless.",
+    20000, 300, "Braids"
+  );
+  insert.run(
+    "Miracle Knots",
+    "Miracle knots are a viral, DIY-friendly hair braiding technique used to create boho braids.",
+    20000, 300, "Braids"
+  );
+  insert.run(
+    "Medium Box Braids",
+    "Square-sectioned individual braids that deliver serious style and protection. Versatile, long-lasting style.",
+    20000, 300, "Braids"
   );
 
   // ── KIDS & CUSTOM ─────────────────────────────────────────
   insert.run(
-    "Kids Styles (Ages 10–15)",
-    "Braids for kids ages 10–15 years. Style and final price discussed at appointment. Starting price.",
+    "Kids Styles (Ages 6-12)",
+    "Braids for kids ages 6-12 years. Style and final price discussed at appointment. Starting price.",
     10000, 200, "Kids"
   );
   insert.run(
