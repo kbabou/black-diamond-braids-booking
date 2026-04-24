@@ -530,12 +530,12 @@ function seedServiceOperationsData() {
     UPDATE services
     SET prep_instructions = ?
     WHERE name = 'Passion Twist'
-  `).run("Hair is not included for Passion Twists. Please bring 9 packs of Bohemian hair by Freetress. Arrive washed, detangled, and stretched.");
+  `).run("Hair is not included for Passion Twists. Please bring 9 packs of Bohemian hair by Freetress.");
   db.prepare(`
     UPDATE services
     SET prep_instructions = ?
     WHERE LOWER(name) LIKE '%boho%'
-  `).run("Braiding hair is provided, but boho curly hair is not included. Please bring your preferred boho hair. Arrive washed, detangled, and stretched.");
+  `).run("Braiding hair is provided, but boho curly hair is not included. Please bring your preferred boho hair.");
 
   const variantSeeds: Record<string, Array<{ name: string; price: number; durationDelta: number }>> = {
     "Jumbo Knotless Braids": [
@@ -1000,7 +1000,6 @@ async function sendConfirmationEmail(booking: {
       <div style="background: #fff8e1; padding: 16px; border-radius: 10px; margin: 20px 0; border: 1px solid #ffe082;">
         <h3 style="margin: 0 0 10px 0; color: #f57f17;">📋 Please Read Before Your Appointment</h3>
         <ul style="margin: 0; padding-left: 20px; color: #555; line-height: 1.8;">
-          <li><strong>Come tangle-free:</strong> Please make sure your hair is washed, fully detangled, and stretched before arriving. This keeps your session on schedule.</li>
           <li><strong>Grace period:</strong> There is a <strong>20-minute grace period</strong> for late arrivals. After 20 minutes, your appointment may be cancelled and your deposit will be forfeited.</li>
           <li><strong>Deposit policy:</strong> Your ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is <strong>non-refundable</strong> under all circumstances.</li>
         </ul>
@@ -1225,7 +1224,7 @@ function getReminderHtml(booking: any, reminderLabel: string) {
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is non-refundable under all circumstances.</p>
       </div>
-      <p>Please arrive washed, detangled, stretched, and ready to start on time.</p>
+      <p>Please arrive on time and ready for your appointment.</p>
       <p>Questions? Call or text <strong>(555) 010-0000</strong>.</p>
     </div>
   `;

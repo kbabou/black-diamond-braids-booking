@@ -1336,14 +1336,9 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* ADDED: Tangle-free & grace period notice */}
                       <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-2">
                         <p className="text-xs font-bold text-amber-400 uppercase tracking-widest">Before You Arrive</p>
                         <ul className="text-xs text-white/60 space-y-1.5 list-none">
-                          <li className="flex items-start gap-2">
-                            <span className="text-amber-400 shrink-0">✂️</span>
-                            <span><strong className="text-white">Come tangle-free:</strong> Hair must be washed, fully detangled, and stretched before your appointment.</span>
-                          </li>
                           <li className="flex items-start gap-2">
                             <span className="text-amber-400 shrink-0">⏱</span>
                             <span><strong className="text-white">20-min grace period:</strong> After 20 minutes late, your appointment may be cancelled and your deposit forfeited.</span>
@@ -2170,7 +2165,11 @@ export default function App() {
                 {manageBooking.prep_instructions_snapshot && (
                   <div className="rounded-2xl bg-amber-500/5 border border-amber-500/20 p-4 text-sm text-white/70">
                     <p className="text-xs font-bold uppercase tracking-widest text-amber-400 mb-2">Prep</p>
-                    <p>{manageBooking.prep_instructions_snapshot}</p>
+                    <p>
+                      {manageBooking.prep_instructions_snapshot
+                        .replace(/\s*Arrive washed, detangled, and stretched\.?/gi, '')
+                        .trim()}
+                    </p>
                   </div>
                 )}
                 <div className="grid gap-3">
@@ -2231,7 +2230,7 @@ export default function App() {
                 <div className="mb-6 rounded-2xl bg-black/30 border border-white/10 p-4 text-left text-sm text-white/70 space-y-2">
                   <p><span className="text-white font-bold">Service:</span> {successBooking.serviceName}</p>
                   <p><span className="text-white font-bold">Time:</span> {new Date(successBooking.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
-                  <p><span className="text-white font-bold">Prep:</span> Arrive washed, detangled, stretched, and on time.</p>
+                  <p><span className="text-white font-bold">Arrival:</span> Please arrive on time and ready for your appointment.</p>
                 </div>
               )}
               {successBooking?.manageToken && (
