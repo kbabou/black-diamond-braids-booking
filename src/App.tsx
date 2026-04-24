@@ -1407,13 +1407,35 @@ export default function App() {
                                   <span className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">
                                     {question.label}{question.required ? <span className="text-[#ff0090]"> *</span> : null}
                                   </span>
-                                  <textarea
+                                  <select
                                     value={String(intakeResponses[question.question_key] || '')}
                                     onChange={(e) => setIntakeResponses({ ...intakeResponses, [question.question_key]: e.target.value })}
-                                    rows={question.input_type === 'textarea' ? 3 : 1}
-                                    className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white resize-none"
-                                    placeholder="Optional notes"
-                                  />
+                                    className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white appearance-none"
+                                  >
+                                    <option value="">Select an option</option>
+                                    {question.question_key === 'style_notes' ? (
+                                      <>
+                                        <option value="No special notes">No special notes</option>
+                                        <option value="Part requested">Part requested</option>
+                                        <option value="Style inspiration">Style inspiration</option>
+                                        <option value="Color / size variation">Color or size variation</option>
+                                      </>
+                                    ) : question.question_key === 'hair_condition' ? (
+                                      <>
+                                        <option value="Natural hair">Natural hair</option>
+                                        <option value="Relaxed hair">Relaxed hair</option>
+                                        <option value="Tender headed">Tender headed</option>
+                                        <option value="Recently taken down">Recently taken down</option>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <option value="No concerns">No concerns</option>
+                                        <option value="Scalp sensitivity">Scalp sensitivity</option>
+                                        <option value="Allergies">Allergies</option>
+                                        <option value="Tension concerns">Tension concerns</option>
+                                      </>
+                                    )}
+                                  </select>
                                 </>
                               )}
                             </label>
