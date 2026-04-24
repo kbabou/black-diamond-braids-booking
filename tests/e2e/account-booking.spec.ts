@@ -78,6 +78,8 @@ test('overlapping slot is unavailable after an existing booking is created', asy
 
   const overlappingTime = page.getByRole('button', { name: '09:00 AM', exact: true });
   await expect(overlappingTime).toBeDisabled();
+  const backToBackTime = page.getByRole('button', { name: '10:00 AM', exact: true });
+  await expect(backToBackTime).toBeDisabled();
 });
 
 test('hair length changes availability for long services', async ({ page }) => {
@@ -89,14 +91,14 @@ test('hair length changes availability for long services', async ({ page }) => {
   await page.getByTestId('booking-length-mid-back').click();
   await page.getByTestId('booking-continue-service').click();
   await chooseBookingDate(page, bookingDate);
-  await expect(page.getByRole('button', { name: '03:00 PM', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '02:00 PM', exact: true })).toBeVisible();
 
   await page.getByTestId('booking-back-to-service').click();
   await page.getByTestId('booking-length-butt-length').click();
   await page.getByTestId('booking-continue-service').click();
 
-  await expect(page.getByRole('button', { name: '01:00 PM', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '03:00 PM', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '12:00 PM', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '01:00 PM', exact: true })).toHaveCount(0);
 });
 
 test('hair length options show the extra charge for configured styles', async ({ page }) => {

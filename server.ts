@@ -32,7 +32,7 @@ if (!process.env.TZ) {
   process.env.TZ = SALON_TIMEZONE;
 }
 
-// Force IPv4 resolution globally to prevent ENETUNREACH errors on IPv6-enabled networks like Render
+// Force IPv4 resolution globally to prevent ENETUNREACH errors on IPv6-enabled cloud networks.
 if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder("ipv4first");
 }

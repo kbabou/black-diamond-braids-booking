@@ -506,6 +506,7 @@ export default function App() {
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
   const selectedServiceIsConsultation = selectedService?.price === 0;
+  const bufferMinutes = Number(settings.buffer_minutes || 0);
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
     return myBookings
@@ -670,8 +671,7 @@ export default function App() {
 
     const now = new Date();
     const slots: string[] = [];
-    // ADDED: service duration in ms — slots where service would exceed closing time are excluded
-    const serviceDurationMs = effectiveDuration * 60 * 1000;
+    const serviceDurationMs = (effectiveDuration + bufferMinutes) * 60 * 1000;
 
     while (slotBase < slotEnd) {
       const slotFinishTime = slotBase.getTime() + serviceDurationMs;
@@ -686,7 +686,7 @@ export default function App() {
       slotBase.setHours(slotBase.getHours() + 1);
     }
     return slots;
-  }, [bookingDate, effectiveDuration, settings]);
+  }, [bookingDate, effectiveDuration, bufferMinutes, settings]);
 
   const manageTimeSlots = useMemo(() => {
     if (!manageRescheduleDate || !settings.business_hours || !manageBooking?.duration) return [];
@@ -705,7 +705,7 @@ export default function App() {
     const slotEnd = new Date(manageRescheduleDate);
     slotEnd.setHours(endH, endM, 0, 0);
     const now = new Date();
-    const durationMs = Number(manageBooking.duration) * 60 * 1000;
+    const durationMs = (Number(manageBooking.duration) + bufferMinutes) * 60 * 1000;
     const slots: string[] = [];
 
     while (slotBase < slotEnd) {
@@ -717,7 +717,7 @@ export default function App() {
     }
 
     return slots;
-  }, [manageRescheduleDate, manageBooking?.duration, settings]);
+  }, [manageRescheduleDate, manageBooking?.duration, bufferMinutes, settings]);
 
   // ADDED: Show loading spinner while initial data loads
   if (isInitialLoading) {
@@ -1266,18 +1266,18 @@ export default function App() {
                           <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
                             <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
                             <div className="rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-xs text-white/50">
-                              Times must fit the full <span className="font-semibold text-white">~{formatDuration(effectiveDuration)}</span> appointment.
-                              If a later booking or blocked slot starts before your service would end, that earlier start time will also be unavailable.
+                              Times must fit the full <span className="font-semibold text-white">~{formatDuration(effectiveDuration)}</span> appointment plus studio buffer.
+                              If a later booking or blocked slot starts before that window ends, that earlier start time will also be unavailable.
                             </div>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                               {timeSlots.map(time => {
                                 // Use parseSlotToDate helper — avoids locale-dependent string parsing
                                 const slotStart = parseSlotToDate(bookingDate, time).getTime();
-                                const slotEnd = slotStart + effectiveDuration * 60 * 1000;
+                                const slotEnd = slotStart + (effectiveDuration + bufferMinutes) * 60 * 1000;
 
                                 const isBooked = bookedSlots.some(bs => {
                                   const bsStart = new Date(bs.booking_date).getTime();
-                                  const bsEnd = bsStart + bs.duration * 60 * 1000;
+                                  const bsEnd = bsStart + (Number(bs.duration) + bufferMinutes) * 60 * 1000;
                                   return (
                                     (slotStart < bsEnd && slotEnd > bsStart)
                                   );
@@ -2234,7 +2234,7 @@ export default function App() {
                       <div>
                         <p className="text-xs font-bold uppercase tracking-widest text-white/40">Reschedule Appointment</p>
                         <p className="text-xs text-white/50 mt-1">
-                          Your deposit stays on this booking and remains non-refundable. Choose a new time that fits the full {formatDuration(manageBooking.duration)} service.
+                          Your deposit stays on this booking and remains non-refundable. Choose a new time that fits the full {formatDuration(manageBooking.duration)} service plus studio buffer.
                         </p>
                       </div>
                       <DatePicker
@@ -2257,11 +2257,11 @@ export default function App() {
                         <div className="grid grid-cols-3 gap-2">
                           {manageTimeSlots.map((time) => {
                             const slotStart = parseSlotToDate(manageRescheduleDate, time).getTime();
-                            const slotEnd = slotStart + Number(manageBooking.duration) * 60 * 1000;
+                            const slotEnd = slotStart + (Number(manageBooking.duration) + bufferMinutes) * 60 * 1000;
                             const isBooked = bookedSlots.some((slot) => {
                               if (Number(slot.id) === Number(manageBooking.id)) return false;
                               const existingStart = new Date(slot.booking_date).getTime();
-                              const existingEnd = existingStart + Number(slot.duration) * 60 * 1000;
+                              const existingEnd = existingStart + (Number(slot.duration) + bufferMinutes) * 60 * 1000;
                               return slotStart < existingEnd && slotEnd > existingStart;
                             });
 
