@@ -638,9 +638,13 @@ function seedServiceOperationsData() {
     )
   `);
 
-  insertQuestionIfMissing.run(null, null, "style_notes", "Anything we should know about the style, parts, size, or inspo?", "select", 0, 10, null, null, "style_notes");
-  insertQuestionIfMissing.run(null, null, "hair_condition", "What best describes your hair right now?", "select", 0, 20, null, null, "hair_condition");
-  insertQuestionIfMissing.run(null, null, "sensitive_scalp", "Do you have any scalp sensitivity, allergies, or tension concerns?", "select", 0, 30, null, null, "sensitive_scalp");
+  db.prepare(`
+    UPDATE service_intake_questions
+    SET active = 0
+    WHERE service_id IS NULL
+    AND category IS NULL
+    AND question_key IN ('style_notes', 'hair_condition', 'sensitive_scalp')
+  `).run();
 
   const passionTwist = servicesByName.get("Passion Twist");
   if (passionTwist) {

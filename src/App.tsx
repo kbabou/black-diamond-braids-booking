@@ -1384,65 +1384,6 @@ export default function App() {
                         </div>
                       )}
 
-                      {selectedService?.intake_questions && selectedService.intake_questions.length > 0 && (
-                        <div className="space-y-3">
-                          <p className="text-xs font-bold uppercase tracking-widest text-white/40">Appointment Questions</p>
-                          {selectedService.intake_questions.map((question) => (
-                            <label key={question.id} className="block">
-                              {question.input_type === 'checkbox' ? (
-                                <span className="flex items-start gap-3 p-4 rounded-2xl bg-black border border-white/10 text-sm text-white/70">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(intakeResponses[question.question_key])}
-                                    onChange={(e) => setIntakeResponses({ ...intakeResponses, [question.question_key]: e.target.checked })}
-                                    className="mt-1 accent-[#ff0090]"
-                                  />
-                                  <span>
-                                    {question.label}
-                                    {question.required ? <span className="text-[#ff0090]"> *</span> : null}
-                                  </span>
-                                </span>
-                              ) : (
-                                <>
-                                  <span className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">
-                                    {question.label}{question.required ? <span className="text-[#ff0090]"> *</span> : null}
-                                  </span>
-                                  <select
-                                    value={String(intakeResponses[question.question_key] || '')}
-                                    onChange={(e) => setIntakeResponses({ ...intakeResponses, [question.question_key]: e.target.value })}
-                                    className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white appearance-none"
-                                  >
-                                    <option value="">Select an option</option>
-                                    {question.question_key === 'style_notes' ? (
-                                      <>
-                                        <option value="No special notes">No special notes</option>
-                                        <option value="Part requested">Part requested</option>
-                                        <option value="Style inspiration">Style inspiration</option>
-                                        <option value="Color / size variation">Color or size variation</option>
-                                      </>
-                                    ) : question.question_key === 'hair_condition' ? (
-                                      <>
-                                        <option value="Natural hair">Natural hair</option>
-                                        <option value="Relaxed hair">Relaxed hair</option>
-                                        <option value="Tender headed">Tender headed</option>
-                                        <option value="Recently taken down">Recently taken down</option>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <option value="No concerns">No concerns</option>
-                                        <option value="Scalp sensitivity">Scalp sensitivity</option>
-                                        <option value="Allergies">Allergies</option>
-                                        <option value="Tension concerns">Tension concerns</option>
-                                      </>
-                                    )}
-                                  </select>
-                                </>
-                              )}
-                            </label>
-                          ))}
-                        </div>
-                      )}
-
                       <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-2">
                         <p className="text-xs font-bold text-amber-400 uppercase tracking-widest">Before You Arrive</p>
                         <ul className="text-xs text-white/60 space-y-1.5 list-none">
