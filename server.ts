@@ -522,17 +522,8 @@ function seedServiceOperationsData() {
   const services = db.prepare("SELECT id, name, category, price, duration FROM services").all() as any[];
   const servicesByName = new Map(services.map((service) => [String(service.name), service]));
 
-  const quoteRequiredNames = [
-    "Alicia Keys Stitch",
-    "Stitch Ponytail",
-    "Men Braids",
-    "Kids Styles (Ages 6-12)",
-    "Custom / Other Style",
-  ];
-
-  for (const name of quoteRequiredNames) {
-    db.prepare("UPDATE services SET requires_quote = 1 WHERE name = ?").run(name);
-  }
+  db.prepare("UPDATE services SET requires_quote = 0 WHERE price > 0").run();
+  db.prepare("UPDATE services SET requires_quote = 1 WHERE price = 0").run();
 
   db.prepare("UPDATE services SET hair_included = 0 WHERE name IN ('Passion Twist')").run();
   db.prepare(`
@@ -1036,7 +1027,7 @@ async function sendConfirmationEmail(booking: {
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
         ${safeLength ? `<p style="margin: 6px 0;"><strong>Hair Length:</strong> ${safeLength}</p>` : ''}
         ${safeColor ? `<p style="margin: 6px 0;"><strong>Hair Color:</strong> ${safeColor}</p>` : ''}
-        <p style="margin: 6px 0;"><strong>Deposit:</strong> ${booking.isTBD ? 'No deposit collected yet (quote-required request)' : `${DEPOSIT_DISPLAY} received - non-refundable`}</p>
+        <p style="margin: 6px 0;"><strong>Deposit:</strong> ${booking.isTBD ? 'No deposit collected yet (consultation request)' : `${DEPOSIT_DISPLAY} received - non-refundable`}</p>
       </div>
       <p style="font-size: 12px; color: #999;">This is an automated notification from your Black Diamond Braids booking system.</p>
     </div>
@@ -1921,10 +1912,11 @@ app.post("/api/ai/style-advice", rateLimit(60 * 1000, 5), async (req, res) => {
 // Admin Routes — all protected by authenticateAdmin middleware
 // ──────────────────────────────────────────────────
 app.post("/api/admin/services", authenticateAdmin, (req, res) => {
-  const { name, description, price, duration, category, requires_quote, hair_included, prep_instructions } = req.body;
+  const { name, description, price, duration, category, hair_included, prep_instructions } = req.body;
   if (!name || typeof name !== 'string' || name.trim().length === 0) return res.status(400).json({ error: "Service name is required" });
   const serviceValidationError = isValidServicePayload(price, duration);
   if (serviceValidationError) return res.status(400).json({ error: serviceValidationError });
+  const normalizedPrice = Math.round(price);
 
   const result = db.prepare(`
     INSERT INTO services (name, description, price, duration, category, requires_quote, hair_included, prep_instructions)
@@ -1932,10 +1924,10 @@ app.post("/api/admin/services", authenticateAdmin, (req, res) => {
   `).run(
     sanitizeString(name, 200),
     sanitizeString(description || '', 1000),
-    Math.round(price),
+    normalizedPrice,
     Math.round(duration),
     sanitizeString(category || 'Other', 100),
-    requires_quote ? 1 : 0,
+    normalizedPrice === 0 ? 1 : 0,
     hair_included === false ? 0 : 1,
     sanitizeString(prep_instructions || '', 1000) || null,
   );
@@ -1944,10 +1936,11 @@ app.post("/api/admin/services", authenticateAdmin, (req, res) => {
 });
 
 app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
-  const { name, description, price, duration, category, requires_quote, hair_included, prep_instructions } = req.body;
+  const { name, description, price, duration, category, hair_included, prep_instructions } = req.body;
   if (!name || typeof name !== 'string') return res.status(400).json({ error: "Service name is required" });
   const serviceValidationError = isValidServicePayload(price, duration);
   if (serviceValidationError) return res.status(400).json({ error: serviceValidationError });
+  const normalizedPrice = Math.round(price);
 
   const existing = db.prepare("SELECT id FROM services WHERE id = ?").get(req.params.id);
   if (!existing) return res.status(404).json({ error: "Service not found" });
@@ -1966,10 +1959,10 @@ app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
   `).run(
     sanitizeString(name, 200),
     sanitizeString(description || '', 1000),
-    Math.round(price),
+    normalizedPrice,
     Math.round(duration),
     sanitizeString(category || 'Other', 100),
-    requires_quote ? 1 : 0,
+    normalizedPrice === 0 ? 1 : 0,
     hair_included === false ? 0 : 1,
     sanitizeString(prep_instructions || '', 1000) || null,
     req.params.id,
@@ -2503,9 +2496,9 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   }
 
   const depositAmount = DEPOSIT_AMOUNT_CENTS;
-  const bookingRequiresQuote = Boolean(service.requires_quote) || service.price === 0;
+  const bookingIsConsultationRequest = service.price === 0;
 
-  if (bookingRequiresQuote) {
+  if (bookingIsConsultationRequest) {
     try {
       const checkAndInsert = db.transaction(() => {
         const inserted = insertBookingRecord({
@@ -2531,7 +2524,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           bookingId: inserted.id,
           actorType: 'customer',
           eventType: 'booking_request_created',
-          message: 'Quote-required booking request created without blocking confirmed inventory.',
+          message: 'Consultation request created without blocking confirmed inventory.',
         });
         return inserted;
       });

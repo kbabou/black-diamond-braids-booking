@@ -40,7 +40,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editingService, setEditingService] = useState<any>(null);
-  const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids', requires_quote: false, hair_included: true, prep_instructions: '' });
+  const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
   const [extendingBookingId, setExtendingBookingId] = useState<number | null>(null);
   const [blockedSlots, setBlockedSlots] = useState<any[]>([]);
@@ -145,7 +145,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         body: JSON.stringify({ ...newService, price: newService.price * 100 })
       });
       if (res.ok) {
-        setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids', requires_quote: false, hair_included: true, prep_instructions: '' });
+        setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '' });
         fetchData();
         onRefreshData();
       } else {
@@ -520,15 +520,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       <label className="flex items-center gap-3 rounded-2xl bg-black border border-white/10 px-4 py-3 text-sm text-white/70">
                         <input
                           type="checkbox"
-                          checked={Boolean(newService.requires_quote)}
-                          onChange={e => setNewService({ ...newService, requires_quote: e.target.checked })}
-                          className="accent-[#ff0090]"
-                        />
-                        Quote required
-                      </label>
-                      <label className="flex items-center gap-3 rounded-2xl bg-black border border-white/10 px-4 py-3 text-sm text-white/70">
-                        <input
-                          type="checkbox"
                           checked={Boolean(newService.hair_included)}
                           onChange={e => setNewService({ ...newService, hair_included: e.target.checked })}
                           className="accent-[#ff0090]"
@@ -615,15 +606,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                               <label className="flex items-center gap-2 rounded-xl bg-black border border-white/10 px-3 py-2 text-xs text-white/70">
                                 <input
                                   type="checkbox"
-                                  checked={Boolean(editingService.requires_quote)}
-                                  onChange={e => setEditingService({...editingService, requires_quote: e.target.checked})}
-                                  className="accent-[#ff0090]"
-                                />
-                                Quote required
-                              </label>
-                              <label className="flex items-center gap-2 rounded-xl bg-black border border-white/10 px-3 py-2 text-xs text-white/70">
-                                <input
-                                  type="checkbox"
                                   checked={editingService.hair_included !== false}
                                   onChange={e => setEditingService({...editingService, hair_included: e.target.checked})}
                                   className="accent-[#ff0090]"
@@ -662,7 +644,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                               <h4 className="font-bold text-white">{service.name}</h4>
                               {/* FIXED: display human-readable duration */}
                               <p className="text-xs text-white/40">
-                                {service.requires_quote ? 'Quote required' : `$${service.price / 100}`} •{' '}
+                                {service.price > 0 ? `$${service.price / 100}` : 'Custom consultation'} •{' '}
                                 {(() => {
                                   const h = Math.floor(service.duration / 60);
                                   const m = service.duration % 60;
@@ -671,7 +653,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 {service.category}
                               </p>
                               <div className="mt-2 flex flex-wrap gap-2">
-                                {service.requires_quote && <span className="text-[10px] px-2 py-1 rounded-lg bg-[#ff0090]/10 text-[#ff0090] uppercase tracking-wider">Approval first</span>}
                                 {service.hair_included === false && <span className="text-[10px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 uppercase tracking-wider">Bring hair</span>}
                               </div>
                             </div>

@@ -457,7 +457,7 @@ export default function App() {
   const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength);
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
-  const selectedServiceRequiresQuote = Boolean(selectedService?.requires_quote) || selectedService?.price === 0;
+  const selectedServiceIsConsultation = selectedService?.price === 0;
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
     return myBookings
@@ -546,7 +546,7 @@ export default function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            eventName: selectedServiceRequiresQuote ? 'booking_request_submitted' : 'checkout_started',
+            eventName: selectedServiceIsConsultation ? 'booking_request_submitted' : 'checkout_started',
             customerEmail: customerEmail.trim().toLowerCase(),
             metadata: { serviceId: selectedService.id, serviceName: selectedService.name },
           }),
@@ -947,7 +947,7 @@ export default function App() {
                     <Scissors size={24} />
                   </div>
                   <span className="text-xl font-bold font-serif text-[#ff0090]">
-                    {service.requires_quote || service.price === 0 ? "Quote Required" : formatPrice(service.price)}
+                    {service.price === 0 ? "TBD" : formatPrice(service.price)}
                   </span>
                 </div>
                 <h3 className="text-xl font-bold mb-2 text-white">{service.name}</h3>
@@ -964,11 +964,6 @@ export default function App() {
                   {service.hair_included === false && (
                     <span className="px-2 py-1 rounded-md bg-amber-500/10 text-amber-300 uppercase tracking-wider">
                       Bring Hair
-                    </span>
-                  )}
-                  {service.requires_quote && (
-                    <span className="px-2 py-1 rounded-md bg-[#ff0090]/10 text-[#ff0090] uppercase tracking-wider">
-                      Approval First
                     </span>
                   )}
                 </div>
@@ -1063,13 +1058,12 @@ export default function App() {
                             <div className="flex justify-between items-center">
                               <span className="font-bold">{s.name}</span>
                               <span className="text-sm font-serif text-[#ff0090]">
-                                {s.requires_quote || s.price === 0 ? "Quote" : formatPrice(s.price)}
+                                {s.price === 0 ? "TBD" : formatPrice(s.price)}
                               </span>
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/50">
                               <span>~{formatDuration(s.duration)}</span>
                               {s.hair_included === false && <span className="text-amber-300">Bring hair</span>}
-                              {s.requires_quote && <span className="text-[#ff0090]">Approval required</span>}
                             </div>
                           </button>
                         ))}
@@ -1367,7 +1361,7 @@ export default function App() {
                           </p>
                         </div>
                         <div className="pt-2 border-t border-white/5">
-                          {!selectedServiceRequiresQuote ? (
+                          {!selectedServiceIsConsultation ? (
                             <>
                               <div className="flex justify-between items-center mb-2">
                                 <span className="text-sm font-medium text-white">Service Total</span>
@@ -1391,8 +1385,8 @@ export default function App() {
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
-                              <span className="text-sm font-bold text-[#ff0090]">Quote Required</span>
-                              <span className="text-xs text-white/40 italic">No deposit collected yet</span>
+                              <span className="text-sm font-bold text-[#ff0090]">Custom Consultation</span>
+                              <span className="text-xs text-white/40 italic">Deposit collected after service details are confirmed</span>
                             </div>
                           )}
                         </div>
@@ -1400,9 +1394,9 @@ export default function App() {
                         <div className="flex items-start gap-2 pt-2 border-t border-white/5">
                           <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
                           <p className="text-[11px] text-amber-400/80 leading-relaxed">
-                            {selectedServiceRequiresQuote ? (
+                            {selectedServiceIsConsultation ? (
                               <>
-                                <span className="font-bold text-amber-400">Quote Request:</span> No deposit is collected until the studio confirms your final service details.
+                                <span className="font-bold text-amber-400">Consultation Request:</span> No deposit is collected until the studio confirms your final service details.
                               </>
                             ) : (
                               <>
@@ -1435,7 +1429,7 @@ export default function App() {
                             Processing...
                           </>
                         ) : (
-                          selectedServiceRequiresQuote ? 'Request Quote' : 'Pay Deposit & Book'
+                          selectedServiceIsConsultation ? 'Request Consultation' : 'Pay Deposit & Book'
                         )}
                       </button>
                     </div>
