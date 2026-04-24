@@ -70,11 +70,49 @@ test('customer cancellation updates admin-visible booking status', async ({ page
   await expect(
     page.getByTestId('account-booking-history-card').filter({ hasText: '6–7 Stitch Cornrows' }).getByTestId('account-booking-history-status'),
   ).toHaveText(/cancelled/i);
+  const slotsAfterCancel = await page.request.get('/api/booked-slots');
+  expect(slotsAfterCancel.ok()).toBeTruthy();
+  const blockedSlots = await slotsAfterCancel.json();
+  const cancelledSlotStillBlocks = blockedSlots.some((slot: any) => {
+    const slotDate = new Date(slot.booking_date);
+    return slotDate.toLocaleDateString('en-CA') === bookingDate && slotDate.getHours() === 10;
+  });
+  expect(cancelledSlotStillBlocks).toBeFalsy();
 
   await loginAs(page, 'admin', { email: 'admin@example.com', name: 'Salon Admin' });
   await openAdminPanel(page);
   const adminBooking = page.getByTestId('admin-booking-card').filter({ hasText: customerEmail });
   await expect(adminBooking.getByTestId('admin-booking-status')).toHaveValue('cancelled');
+});
+
+test('admin cancellation releases the booked calendar slot', async ({ page }) => {
+  const customerEmail = 'admin-cancel-slot@example.com';
+  const bookingDate = await getNextBookableDate(page);
+
+  await loginAs(page, 'customer', { email: customerEmail, name: 'Admin Cancel Slot' });
+  await completeBookingFlow(page, {
+    serviceName: '2 Stitch Cornrows',
+    date: bookingDate,
+    time: '09:00 AM',
+    name: 'Admin Cancel Slot',
+    email: customerEmail,
+    phone: '4045550113',
+  });
+
+  await loginAs(page, 'admin', { email: 'admin@example.com', name: 'Salon Admin' });
+  await openAdminPanel(page);
+  const adminBooking = page.getByTestId('admin-booking-card').filter({ hasText: customerEmail });
+  await adminBooking.getByTestId('admin-booking-status').selectOption('cancelled');
+  await expect(adminBooking.getByTestId('admin-booking-status')).toHaveValue('cancelled');
+
+  const slotsAfterCancel = await page.request.get('/api/booked-slots');
+  expect(slotsAfterCancel.ok()).toBeTruthy();
+  const blockedSlots = await slotsAfterCancel.json();
+  const cancelledSlotStillBlocks = blockedSlots.some((slot: any) => {
+    const slotDate = new Date(slot.booking_date);
+    return slotDate.toLocaleDateString('en-CA') === bookingDate && slotDate.getHours() === 9;
+  });
+  expect(cancelledSlotStillBlocks).toBeFalsy();
 });
 
 test('admin sees custom consultation requests as pending', async ({ page }) => {

@@ -86,6 +86,10 @@ export default function App() {
   const [successBooking, setSuccessBooking] = useState<any>(null);
   const [manageBooking, setManageBooking] = useState<any>(null);
   const [isManageModalOpen, setIsManageModalOpen] = useState(false);
+  const [manageRescheduleDate, setManageRescheduleDate] = useState<Date | null>(null);
+  const [manageRescheduleTime, setManageRescheduleTime] = useState<string | null>(null);
+  const [manageRescheduleError, setManageRescheduleError] = useState('');
+  const [isManageRescheduling, setIsManageRescheduling] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -394,6 +398,50 @@ export default function App() {
     }
   };
 
+  const rescheduleManagedBooking = async () => {
+    if (!manageBooking?.id || !manageRescheduleDate || !manageRescheduleTime) {
+      setManageRescheduleError('Please choose a new date and time.');
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const tokenFromUrl = params.get('token');
+    const token = tokenFromUrl || manageBooking.manage_token;
+    if (!token) return;
+
+    const [time, period] = manageRescheduleTime.split(' ');
+    const [hours, minutes] = time.split(':');
+    let h = parseInt(hours, 10);
+    if (period === 'PM' && h < 12) h += 12;
+    if (period === 'AM' && h === 12) h = 0;
+
+    const nextDate = new Date(manageRescheduleDate);
+    nextDate.setHours(h, parseInt(minutes, 10), 0, 0);
+
+    setIsManageRescheduling(true);
+    setManageRescheduleError('');
+    try {
+      const res = await fetch(`/api/manage-booking/${encodeURIComponent(token)}/reschedule`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: nextDate.toISOString() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setManageRescheduleError(data.error || 'Could not reschedule appointment.');
+        return;
+      }
+      setManageBooking({ ...manageBooking, booking_date: data.booking_date || nextDate.toISOString() });
+      setManageRescheduleDate(null);
+      setManageRescheduleTime(null);
+      fetchBookedSlots();
+      fetchMyBookings();
+    } catch {
+      setManageRescheduleError('Network error. Please try again.');
+    } finally {
+      setIsManageRescheduling(false);
+    }
+  };
+
   // Body scroll lock
   useEffect(() => {
     if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen || isManageModalOpen) {
@@ -480,6 +528,12 @@ export default function App() {
   useEffect(() => {
     setSelectedTime(null);
   }, [bookingDate, selectedService?.id, selectedLength]);
+
+  useEffect(() => {
+    setManageRescheduleDate(null);
+    setManageRescheduleTime(null);
+    setManageRescheduleError('');
+  }, [manageBooking?.id]);
 
   const handleBooking = async () => {
     setBookingError('');
@@ -633,6 +687,37 @@ export default function App() {
     }
     return slots;
   }, [bookingDate, effectiveDuration, settings]);
+
+  const manageTimeSlots = useMemo(() => {
+    if (!manageRescheduleDate || !settings.business_hours || !manageBooking?.duration) return [];
+
+    const dayOfWeek = manageRescheduleDate.getDay();
+    const dayConfig = settings.business_hours[dayOfWeek];
+    if (!dayConfig || !dayConfig.active) return [];
+
+    const [startH, startM] = dayConfig.start.split(':').map(Number);
+    const [latestStartH, latestStartM] = (dayConfig.latest_start || dayConfig.end).split(':').map(Number);
+    const [endH, endM] = dayConfig.end.split(':').map(Number);
+    const slotBase = new Date(manageRescheduleDate);
+    slotBase.setHours(startH, startM, 0, 0);
+    const latestBookingStart = new Date(manageRescheduleDate);
+    latestBookingStart.setHours(latestStartH, latestStartM, 0, 0);
+    const slotEnd = new Date(manageRescheduleDate);
+    slotEnd.setHours(endH, endM, 0, 0);
+    const now = new Date();
+    const durationMs = Number(manageBooking.duration) * 60 * 1000;
+    const slots: string[] = [];
+
+    while (slotBase < slotEnd) {
+      const slotFinishTime = slotBase.getTime() + durationMs;
+      if (slotBase > now && slotBase <= latestBookingStart && slotFinishTime <= slotEnd.getTime()) {
+        slots.push(slotBase.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
+      }
+      slotBase.setHours(slotBase.getHours() + 1);
+    }
+
+    return slots;
+  }, [manageRescheduleDate, manageBooking?.duration, settings]);
 
   // ADDED: Show loading spinner while initial data loads
   if (isInitialLoading) {
@@ -2138,7 +2223,7 @@ export default function App() {
               role="dialog"
               aria-modal="true"
               aria-label="Manage appointment"
-              className="relative w-full max-w-lg bg-[#151515] rounded-[32px] border border-white/10 shadow-2xl overflow-hidden"
+              className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#151515] rounded-[32px] border border-white/10 shadow-2xl"
             >
               <div className="p-8 border-b border-white/5 flex justify-between items-start">
                 <div>
@@ -2181,6 +2266,82 @@ export default function App() {
                   >
                     Add to Calendar
                   </a>
+                  {manageBooking.status !== 'cancelled' && manageBooking.status !== 'completed' && manageBooking.booking_type === 'appointment' && (
+                    <div className="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-3">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-widest text-white/40">Reschedule Appointment</p>
+                        <p className="text-xs text-white/50 mt-1">
+                          Your deposit stays on this booking and remains non-refundable. Choose a new time that fits the full {formatDuration(manageBooking.duration)} service.
+                        </p>
+                      </div>
+                      <DatePicker
+                        selected={manageRescheduleDate}
+                        onChange={(date) => {
+                          setManageRescheduleDate(date);
+                          setManageRescheduleTime(null);
+                          setManageRescheduleError('');
+                        }}
+                        minDate={new Date()}
+                        dateFormat="MMMM d, yyyy"
+                        placeholderText="Choose a new date"
+                        filterDate={(date) => {
+                          const dayConfig = settings?.business_hours?.[date.getDay()];
+                          return dayConfig ? dayConfig.active : true;
+                        }}
+                        className="w-full rounded-xl bg-black border border-white/10 px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
+                      />
+                      {manageRescheduleDate && (
+                        <div className="grid grid-cols-3 gap-2">
+                          {manageTimeSlots.map((time) => {
+                            const slotStart = parseSlotToDate(manageRescheduleDate, time).getTime();
+                            const slotEnd = slotStart + Number(manageBooking.duration) * 60 * 1000;
+                            const isBooked = bookedSlots.some((slot) => {
+                              if (Number(slot.id) === Number(manageBooking.id)) return false;
+                              const existingStart = new Date(slot.booking_date).getTime();
+                              const existingEnd = existingStart + Number(slot.duration) * 60 * 1000;
+                              return slotStart < existingEnd && slotEnd > existingStart;
+                            });
+
+                            return (
+                              <button
+                                key={time}
+                                type="button"
+                                disabled={isBooked}
+                                onClick={() => {
+                                  setManageRescheduleTime(time);
+                                  setManageRescheduleError('');
+                                }}
+                                className={cn(
+                                  "py-2 px-2 rounded-xl border text-[11px] font-bold transition-all",
+                                  manageRescheduleTime === time
+                                    ? "bg-[#ff0090] border-[#ff0090] text-white"
+                                    : isBooked
+                                      ? "border-white/5 bg-white/5 text-white/20 cursor-not-allowed"
+                                      : "border-white/10 bg-white/5 text-white/70 hover:border-[#ff0090]/50"
+                                )}
+                              >
+                                {time}
+                              </button>
+                            );
+                          })}
+                          {manageTimeSlots.length === 0 && (
+                            <p className="col-span-3 rounded-xl bg-white/5 p-3 text-xs text-white/50">No available online times for this date.</p>
+                          )}
+                        </div>
+                      )}
+                      {manageRescheduleError && (
+                        <p className="rounded-xl bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-300">{manageRescheduleError}</p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={rescheduleManagedBooking}
+                        disabled={isManageRescheduling || !manageRescheduleDate || !manageRescheduleTime}
+                        className="w-full py-3 rounded-2xl border border-[#ff0090]/40 text-[#ff0090] font-bold hover:bg-[#ff0090]/10 transition-all disabled:opacity-40"
+                      >
+                        {isManageRescheduling ? 'Rescheduling...' : 'Reschedule Appointment'}
+                      </button>
+                    </div>
+                  )}
                   {manageBooking.status !== 'cancelled' && manageBooking.status !== 'completed' && (
                     <button
                       onClick={cancelManagedBooking}

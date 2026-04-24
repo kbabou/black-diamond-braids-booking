@@ -1652,6 +1652,47 @@ app.post("/api/bookings/reschedule", authenticate, (req: any, res) => {
   res.json({ success: true });
 });
 
+app.post("/api/manage-booking/:token/reschedule", (req, res) => {
+  const token = sanitizeString(req.params.token || '', 80);
+  const { date } = req.body;
+  if (!token) return res.status(400).json({ error: "Manage token required" });
+  if (!date || typeof date !== 'string' || Number.isNaN(new Date(date).getTime())) return res.status(400).json({ error: "Valid new date required" });
+
+  const booking = db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(token) as any;
+  if (!booking) return res.status(404).json({ error: "Booking not found" });
+  if (booking.status !== 'confirmed' && booking.status !== 'pending') return res.status(400).json({ error: "Only active bookings can be rescheduled" });
+  if (booking.booking_type !== 'appointment') return res.status(400).json({ error: "Requests must be confirmed by the studio before rescheduling." });
+
+  const appointmentTime = new Date(booking.booking_date).getTime();
+  const rescheduleWindowHours = getNumericSetting('reschedule_window_hours', 24);
+  const rescheduleWindowMs = rescheduleWindowHours * 60 * 60 * 1000;
+  if (appointmentTime - Date.now() < rescheduleWindowMs) {
+    return res.status(400).json({ error: `Online rescheduling closes ${rescheduleWindowHours} hours before your appointment. Please text the studio. Deposits remain non-refundable.` });
+  }
+  if (new Date(date).getTime() <= Date.now()) return res.status(400).json({ error: "New appointment time must be in the future" });
+  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id })) {
+    return res.status(409).json({ error: "That time is no longer available." });
+  }
+
+  const oldDate = booking.booking_date;
+  db.prepare(`
+    UPDATE bookings
+    SET booking_date = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(date, booking.id);
+  db.prepare("UPDATE notification_jobs SET status = 'cancelled' WHERE booking_id = ? AND status = 'pending'").run(booking.id);
+  scheduleReminderJobs(booking.id, { ...booking, booking_date: date });
+  recordBookingEvent({
+    bookingId: booking.id,
+    actorType: 'manage_link',
+    eventType: 'booking_rescheduled',
+    message: 'Customer rescheduled booking from manage link. Original deposit carried forward and remains non-refundable.',
+    metadata: { oldDate, newDate: date },
+  });
+  io.emit("booking:updated");
+  res.json({ success: true, booking_date: date });
+});
+
 app.get("/api/manage-booking/:token", (req, res) => {
   const token = sanitizeString(req.params.token || '', 80);
   if (!token) return res.status(400).json({ error: "Manage token required" });
@@ -1820,7 +1861,7 @@ app.get("/api/settings", (req, res) => {
 app.get("/api/booked-slots", (req, res) => {
   cleanExpiredHolds();
   const bookings = db.prepare(`
-    SELECT booking_date, duration
+    SELECT id, booking_date, duration, status, booking_type
     FROM bookings
     WHERE status NOT IN ('cancelled', 'completed', 'declined', 'no_show')
     AND COALESCE(booking_type, 'appointment') = 'appointment'
