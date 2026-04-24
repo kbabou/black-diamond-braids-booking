@@ -3,3 +3,7 @@ dist
 .env
 *.db
 .git
+.playwright-cli
+.tmp
+test-results
+mobile-home.png
