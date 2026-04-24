@@ -1,5 +1,9 @@
 export const SALON_TIMEZONE = 'America/New_York';
-export const DEPOSIT_AMOUNT_CENTS = 3120;
+export const DEPOSIT_BASE_AMOUNT_CENTS = 3000;
+export const DEPOSIT_PROCESSING_FEE_CENTS = 120;
+export const DEPOSIT_AMOUNT_CENTS = DEPOSIT_BASE_AMOUNT_CENTS + DEPOSIT_PROCESSING_FEE_CENTS;
+export const DEPOSIT_DISPLAY = '$31.20';
+export const DEPOSIT_POLICY_LABEL = '$30 booking deposit + $1.20 card processing fee';
 
 export const HAIR_LENGTH_OPTIONS = ['Mid Back', 'Waist Length', 'Butt Length'] as const;
 
@@ -16,9 +20,19 @@ type ServiceLike = {
   duration?: number | null;
   description?: string | null;
   price?: number | null;
+  variants?: ServiceVariantLike[] | string | null;
 };
 
 type HairLengthPricing = Record<HairLengthOption, number>;
+type HairLengthDurations = Record<HairLengthOption, number>;
+type ServiceVariantLike = {
+  name?: string | null;
+  label?: string | null;
+  price?: number | null;
+  duration?: number | null;
+  variant_type?: string | null;
+  active?: number | boolean | null;
+};
 
 const LENGTH_PRICE_PATTERN =
   /Waist\s*\(w\)\s*:\s*\$(\d+(?:\.\d{1,2})?)\s*\|\s*Bud\s*\((?:b|bt|butt)\)\s*:\s*\$(\d+(?:\.\d{1,2})?)/i;
@@ -27,12 +41,65 @@ function dollarsToCents(value: string): number {
   return Math.round(Number.parseFloat(value) * 100);
 }
 
+function parseVariants(service: ServiceLike | null | undefined): ServiceVariantLike[] {
+  if (!service?.variants) return [];
+  if (Array.isArray(service.variants)) return service.variants;
+
+  try {
+    const parsed = JSON.parse(service.variants);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getHairLengthVariants(service: ServiceLike | null | undefined) {
+  const variants = parseVariants(service)
+    .filter((variant) => {
+      const active = variant.active;
+      return (
+        variant.variant_type === 'hair_length' &&
+        active !== false &&
+        active !== 0 &&
+        HAIR_LENGTH_OPTIONS.includes(String(variant.name) as HairLengthOption)
+      );
+    });
+
+  if (variants.length < HAIR_LENGTH_OPTIONS.length) {
+    return null;
+  }
+
+  const byName = new Map<HairLengthOption, ServiceVariantLike>();
+  for (const variant of variants) {
+    byName.set(String(variant.name) as HairLengthOption, variant);
+  }
+
+  return HAIR_LENGTH_OPTIONS.every((option) => byName.has(option)) ? byName : null;
+}
+
 export function getHairLengthPricing(
   service: ServiceLike | null | undefined,
 ): HairLengthPricing | null {
   if (!service) return null;
 
   const basePrice = Number(service.price);
+  const variantMap = getHairLengthVariants(service);
+  if (variantMap) {
+    const pricing = HAIR_LENGTH_OPTIONS.reduce((acc, option) => {
+      const price = Number(variantMap.get(option)?.price);
+      acc[option] = Number.isFinite(price) && price > 0 ? price : basePrice;
+      return acc;
+    }, {} as HairLengthPricing);
+
+    if (
+      pricing['Mid Back'] > 0 &&
+      pricing['Waist Length'] >= pricing['Mid Back'] &&
+      pricing['Butt Length'] >= pricing['Waist Length']
+    ) {
+      return pricing;
+    }
+  }
+
   const description = String(service.description || '');
   const match = description.match(LENGTH_PRICE_PATTERN);
 
@@ -51,6 +118,26 @@ export function getHairLengthPricing(
     'Waist Length': waistPrice,
     'Butt Length': buttPrice,
   };
+}
+
+function getHairLengthDurations(service: ServiceLike | null | undefined): HairLengthDurations | null {
+  const baseDuration = Number(service?.duration || 0);
+  const variantMap = getHairLengthVariants(service);
+  if (!variantMap || !Number.isFinite(baseDuration) || baseDuration <= 0) {
+    return null;
+  }
+
+  const durations = HAIR_LENGTH_OPTIONS.reduce((acc, option) => {
+    const duration = Number(variantMap.get(option)?.duration);
+    acc[option] = Number.isFinite(duration) && duration > 0
+      ? duration
+      : baseDuration + LENGTH_EXTRA_MINUTES[option];
+    return acc;
+  }, {} as HairLengthDurations);
+
+  return durations['Waist Length'] >= durations['Mid Back'] && durations['Butt Length'] >= durations['Waist Length']
+    ? durations
+    : null;
 }
 
 export function serviceSupportsHairLength(service: ServiceLike | null | undefined): boolean {
@@ -75,7 +162,14 @@ export function getHairLengthExtraMinutes(
   hairLength: string | null | undefined,
 ): number {
   const normalized = normalizeHairLengthSelection(service, hairLength);
-  return normalized ? LENGTH_EXTRA_MINUTES[normalized] : 0;
+  if (!normalized) return 0;
+
+  const durations = getHairLengthDurations(service);
+  if (durations) {
+    return durations[normalized] - durations['Mid Back'];
+  }
+
+  return LENGTH_EXTRA_MINUTES[normalized];
 }
 
 export function getHairLengthExtraPriceCents(
@@ -110,11 +204,16 @@ export function getEffectiveDurationMinutes(
   hairLength: string | null | undefined,
 ): number {
   const baseDuration = Number(service?.duration || 0);
+  const normalized = normalizeHairLengthSelection(service, hairLength);
+  const durations = getHairLengthDurations(service);
+  if (normalized && durations) {
+    return durations[normalized];
+  }
   return baseDuration + getHairLengthExtraMinutes(service, hairLength);
 }
 
 export function isServicePriceCompatibleWithDeposit(priceCents: number): boolean {
-  return priceCents === 0 || priceCents >= DEPOSIT_AMOUNT_CENTS;
+  return priceCents === 0 || priceCents >= DEPOSIT_BASE_AMOUNT_CENTS;
 }
 
 export function isValidTimeString(value: unknown): value is string {

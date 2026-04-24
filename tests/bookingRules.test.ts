@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DEPOSIT_BASE_AMOUNT_CENTS,
   DEPOSIT_AMOUNT_CENTS,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
@@ -75,8 +76,9 @@ test('effective price reflects the selected hair length surcharge', () => {
 
 test('paid services must be at least the configured deposit amount', () => {
   assert.equal(isServicePriceCompatibleWithDeposit(0), true);
-  assert.equal(isServicePriceCompatibleWithDeposit(DEPOSIT_AMOUNT_CENTS), true);
-  assert.equal(isServicePriceCompatibleWithDeposit(DEPOSIT_AMOUNT_CENTS - 1), false);
+  assert.equal(DEPOSIT_AMOUNT_CENTS, 3120);
+  assert.equal(isServicePriceCompatibleWithDeposit(DEPOSIT_BASE_AMOUNT_CENTS), true);
+  assert.equal(isServicePriceCompatibleWithDeposit(DEPOSIT_BASE_AMOUNT_CENTS - 1), false);
 });
 
 test('business hours normalization rejects malformed schedules', () => {

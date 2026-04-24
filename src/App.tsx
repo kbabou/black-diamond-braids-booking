@@ -30,6 +30,8 @@ import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
 import {
+  DEPOSIT_DISPLAY,
+  DEPOSIT_POLICY_LABEL,
   HAIR_LENGTH_OPTIONS,
   getEffectivePriceCents,
   getEffectiveDurationMinutes,
@@ -48,6 +50,18 @@ interface Service {
   price: number;
   duration: number;
   category: string;
+  requires_quote?: boolean;
+  hair_included?: boolean;
+  prep_instructions?: string | null;
+  variants?: any[];
+  options?: any[];
+  intake_questions?: Array<{
+    id: number;
+    question_key: string;
+    label: string;
+    input_type: string;
+    required: number | boolean;
+  }>;
 }
 
 export default function App() {
@@ -69,6 +83,9 @@ export default function App() {
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successMode, setSuccessMode] = useState<'confirmed' | 'requested'>('confirmed');
+  const [successBooking, setSuccessBooking] = useState<any>(null);
+  const [manageBooking, setManageBooking] = useState<any>(null);
+  const [isManageModalOpen, setIsManageModalOpen] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -85,6 +102,7 @@ export default function App() {
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false); // Privacy policy modal
   const [googleClientId, setGoogleClientId] = useState('');
   const googleButtonRef = useRef<HTMLDivElement>(null);
+  const [intakeResponses, setIntakeResponses] = useState<Record<string, string | boolean>>({});
 
   // Auth & Data Fetching
   const fetchUser = async () => {
@@ -198,9 +216,29 @@ export default function App() {
     const sessionId = params.get('session_id');
     const booking = params.get('booking');
     const direct = params.get('direct');
+    const manageToken = params.get('token');
+
+    if (window.location.pathname === '/manage' && manageToken) {
+      setUrlChecked(true);
+      fetch(`/api/manage-booking/${encodeURIComponent(manageToken)}`)
+        .then(res => res.json())
+        .then(data => {
+          if (!data.error) {
+            setManageBooking(data);
+            setIsManageModalOpen(true);
+          } else {
+            alert(data.error);
+          }
+        })
+        .finally(() => {
+          window.history.replaceState({}, '', '/');
+        });
+      return;
+    }
 
     if (booking === 'requested' || direct === 'true') {
       setSuccessMode('requested');
+      setSuccessBooking(null);
       setShowSuccessModal(true);
       fetchBookedSlots();
       fetchMyBookings();
@@ -208,6 +246,7 @@ export default function App() {
       setUrlChecked(true);
     } else if (booking === 'confirmed') {
       setSuccessMode('confirmed');
+      setSuccessBooking(null);
       setShowSuccessModal(true);
       fetchBookedSlots();
       fetchMyBookings();
@@ -220,6 +259,7 @@ export default function App() {
         .then(data => {
           if (data.success) {
             setSuccessMode('confirmed');
+            setSuccessBooking(data.booking || null);
             setShowSuccessModal(true);
             fetchBookedSlots();
             fetchMyBookings();
@@ -327,9 +367,36 @@ export default function App() {
     }
   };
 
+  const cancelManagedBooking = async () => {
+    if (!manageBooking?.id) return;
+    if (!confirm("Cancel this appointment? Deposits are non-refundable under all circumstances.")) return;
+    const params = new URLSearchParams(window.location.search);
+    const tokenFromUrl = params.get('token');
+    const token = tokenFromUrl || manageBooking.manage_token;
+    if (!token) return;
+
+    try {
+      const res = await fetch(`/api/manage-booking/${encodeURIComponent(token)}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Cancelled from manage booking page' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || 'Could not cancel appointment');
+        return;
+      }
+      setManageBooking({ ...manageBooking, status: 'cancelled' });
+      fetchBookedSlots();
+      fetchMyBookings();
+    } catch {
+      alert('Network error. Please try again.');
+    }
+  };
+
   // Body scroll lock
   useEffect(() => {
-    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen) {
+    if (isBookingModalOpen || isAiModalOpen || isMenuOpen || showSuccessModal || isAuthModalOpen || isDashboardOpen || isManageModalOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -337,7 +404,7 @@ export default function App() {
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal, isAuthModalOpen, isDashboardOpen]); // FIXED: was missing isAuthModalOpen and isDashboardOpen
+  }, [isBookingModalOpen, isAiModalOpen, isMenuOpen, showSuccessModal, isAuthModalOpen, isDashboardOpen, isManageModalOpen]); // FIXED: was missing isAuthModalOpen and isDashboardOpen
 
   // REMOVED: Duplicate service fetch (already fetched in the initial useEffect above)
 
@@ -371,6 +438,7 @@ export default function App() {
 
   useEffect(() => {
     setSelectedLength(null);
+    setIntakeResponses({});
   }, [selectedService?.id]);
 
   const HAIR_COLORS = [
@@ -389,6 +457,7 @@ export default function App() {
   const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength);
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
+  const selectedServiceRequiresQuote = Boolean(selectedService?.requires_quote) || selectedService?.price === 0;
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
     return myBookings
@@ -434,6 +503,15 @@ export default function App() {
       setBookingError('Please enter a valid phone number.');
       return;
     }
+    const missingQuestion = selectedService.intake_questions?.find((question) => {
+      if (!question.required) return false;
+      const value = intakeResponses[question.question_key];
+      return value === undefined || value === '' || value === false;
+    });
+    if (missingQuestion) {
+      setBookingError(`Please complete: ${missingQuestion.label}`);
+      return;
+    }
 
     setIsBookingLoading(true);
     try {
@@ -458,11 +536,21 @@ export default function App() {
           date: isoDate,
           hairLength: normalizeHairLengthSelection(selectedService, selectedLength) || undefined,
           hairColor: selectedColor,
+          intakeResponses,
         }),
       });
 
       const data = await response.json();
       if (data.url) {
+        fetch('/api/analytics/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventName: selectedServiceRequiresQuote ? 'booking_request_submitted' : 'checkout_started',
+            customerEmail: customerEmail.trim().toLowerCase(),
+            metadata: { serviceId: selectedService.id, serviceName: selectedService.name },
+          }),
+        }).catch(() => {});
         window.location.href = data.url;
       } else if (data.success && data.url) {
         window.location.href = data.url;
@@ -845,6 +933,11 @@ export default function App() {
                 className="group p-8 rounded-[32px] bg-[#151515] border border-white/5 hover:border-[#ff0090]/20 transition-all cursor-pointer"
                 onClick={() => {
                   setSelectedService(service);
+                  fetch('/api/analytics/event', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ eventName: 'service_card_clicked', metadata: { serviceId: service.id, serviceName: service.name } }),
+                  }).catch(() => {});
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
@@ -854,7 +947,7 @@ export default function App() {
                     <Scissors size={24} />
                   </div>
                   <span className="text-xl font-bold font-serif text-[#ff0090]">
-                    {service.price === 0 ? "TBD" : formatPrice(service.price)}
+                    {service.requires_quote || service.price === 0 ? "Quote Required" : formatPrice(service.price)}
                   </span>
                 </div>
                 <h3 className="text-xl font-bold mb-2 text-white">{service.name}</h3>
@@ -868,6 +961,16 @@ export default function App() {
                   <span className="px-2 py-1 rounded-md bg-white/5 uppercase tracking-wider">
                     {service.category}
                   </span>
+                  {service.hair_included === false && (
+                    <span className="px-2 py-1 rounded-md bg-amber-500/10 text-amber-300 uppercase tracking-wider">
+                      Bring Hair
+                    </span>
+                  )}
+                  {service.requires_quote && (
+                    <span className="px-2 py-1 rounded-md bg-[#ff0090]/10 text-[#ff0090] uppercase tracking-wider">
+                      Approval First
+                    </span>
+                  )}
                 </div>
               </motion.div>
             ))}
@@ -883,7 +986,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -892,6 +995,9 @@ export default function App() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               data-testid="booking-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Book your session"
               className="relative w-full max-w-2xl bg-[#151515] rounded-[32px] sm:rounded-[40px] shadow-2xl overflow-hidden border border-white/10 max-h-[90vh] flex flex-col"
             >
               <div className="flex flex-col md:flex-row h-full overflow-hidden">
@@ -916,16 +1022,17 @@ export default function App() {
                   </div>
                   {/* UPDATED: $30 flat deposit + non-refundable notice */}
                   <div className="text-xs text-white/40 leading-relaxed space-y-1">
-                    <p>A <strong className="text-white">$31.20 deposit</strong> is required to secure your booking (includes card processing fee). The remaining balance is due at the time of service.</p>
-                    <p className="text-amber-400/60 font-semibold">⚠ Deposits are non-refundable.</p>
+                    <p>A <strong className="text-white">{DEPOSIT_DISPLAY}</strong> charge is required to secure paid bookings: {DEPOSIT_POLICY_LABEL}. The remaining balance is due at service.</p>
+                    <p className="text-amber-400/60 font-semibold">Deposits are non-refundable under all circumstances.</p>
                   </div>
                 </div>
 
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                   <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); }}
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
+                    aria-label="Close booking modal"
                   >
                     <X size={20} />
                   </button>
@@ -937,7 +1044,14 @@ export default function App() {
                         {services.map(s => (
                           <button
                             key={s.id}
-                            onClick={() => setSelectedService(s)}
+                            onClick={() => {
+                              setSelectedService(s);
+                              fetch('/api/analytics/event', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ eventName: 'booking_service_selected', metadata: { serviceId: s.id, serviceName: s.name } }),
+                              }).catch(() => {});
+                            }}
                             data-testid={`booking-service-${s.id}`}
                             className={cn(
                               "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
@@ -949,10 +1063,14 @@ export default function App() {
                             <div className="flex justify-between items-center">
                               <span className="font-bold">{s.name}</span>
                               <span className="text-sm font-serif text-[#ff0090]">
-                                {s.price === 0 ? "TBD" : formatPrice(s.price)}
+                                {s.requires_quote || s.price === 0 ? "Quote" : formatPrice(s.price)}
                               </span>
                             </div>
-                            <p className="text-xs text-white/50 mt-1">~{formatDuration(s.duration)}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/50">
+                              <span>~{formatDuration(s.duration)}</span>
+                              {s.hair_included === false && <span className="text-amber-300">Bring hair</span>}
+                              {s.requires_quote && <span className="text-[#ff0090]">Approval required</span>}
+                            </div>
                           </button>
                         ))}
                       </div>
@@ -1173,13 +1291,54 @@ export default function App() {
                         </div>
                       </div>
 
-                      {isBohoStyle && (
+                      {(selectedService?.prep_instructions || selectedService?.hair_included === false || isBohoStyle) && (
                         <div className="p-4 rounded-2xl bg-[#ff0090]/8 border border-[#ff0090]/20 space-y-1.5">
-                          <p className="text-xs font-bold text-[#ff0090] uppercase tracking-widest">Boho Hair Notice</p>
+                          <p className="text-xs font-bold text-[#ff0090] uppercase tracking-widest">Service Prep</p>
                           <p className="text-sm text-white/75 leading-relaxed">
-                            We provide the braiding hair only. <span className="font-semibold text-white">Boho curly hair is not provided</span>,
-                            so please bring your preferred boho hair to your appointment.
+                            {selectedService?.prep_instructions || (
+                              <>
+                                We provide the braiding hair only. <span className="font-semibold text-white">Boho curly hair is not provided</span>,
+                                so please bring your preferred boho hair to your appointment.
+                              </>
+                            )}
                           </p>
+                        </div>
+                      )}
+
+                      {selectedService?.intake_questions && selectedService.intake_questions.length > 0 && (
+                        <div className="space-y-3">
+                          <p className="text-xs font-bold uppercase tracking-widest text-white/40">Appointment Questions</p>
+                          {selectedService.intake_questions.map((question) => (
+                            <label key={question.id} className="block">
+                              {question.input_type === 'checkbox' ? (
+                                <span className="flex items-start gap-3 p-4 rounded-2xl bg-black border border-white/10 text-sm text-white/70">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(intakeResponses[question.question_key])}
+                                    onChange={(e) => setIntakeResponses({ ...intakeResponses, [question.question_key]: e.target.checked })}
+                                    className="mt-1 accent-[#ff0090]"
+                                  />
+                                  <span>
+                                    {question.label}
+                                    {question.required ? <span className="text-[#ff0090]"> *</span> : null}
+                                  </span>
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">
+                                    {question.label}{question.required ? <span className="text-[#ff0090]"> *</span> : null}
+                                  </span>
+                                  <textarea
+                                    value={String(intakeResponses[question.question_key] || '')}
+                                    onChange={(e) => setIntakeResponses({ ...intakeResponses, [question.question_key]: e.target.value })}
+                                    rows={question.input_type === 'textarea' ? 3 : 1}
+                                    className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white resize-none"
+                                    placeholder="Optional notes"
+                                  />
+                                </>
+                              )}
+                            </label>
+                          ))}
                         </div>
                       )}
 
@@ -1208,7 +1367,7 @@ export default function App() {
                           </p>
                         </div>
                         <div className="pt-2 border-t border-white/5">
-                          {selectedService!.price > 0 ? (
+                          {!selectedServiceRequiresQuote ? (
                             <>
                               <div className="flex justify-between items-center mb-2">
                                 <span className="text-sm font-medium text-white">Service Total</span>
@@ -1226,14 +1385,14 @@ export default function App() {
                               )}
                               <div className="flex justify-between items-center text-[#ff0090]">
                                 <span className="text-sm font-bold">Deposit Due Now</span>
-                                <span className="font-bold text-lg">$31.20</span>
+                                <span className="font-bold text-lg">{DEPOSIT_DISPLAY}</span>
                               </div>
-                              <p className="text-[10px] text-white/30 mt-1">Includes card processing fee. Remaining balance due at appointment.</p>
+                              <p className="text-[10px] text-white/30 mt-1">{DEPOSIT_POLICY_LABEL}. Remaining balance due at appointment.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
-                              <span className="text-sm font-bold text-[#ff0090]">Price To Be Determined</span>
-                              <span className="text-xs text-white/40 italic">After Consultation</span>
+                              <span className="text-sm font-bold text-[#ff0090]">Quote Required</span>
+                              <span className="text-xs text-white/40 italic">No deposit collected yet</span>
                             </div>
                           )}
                         </div>
@@ -1241,10 +1400,18 @@ export default function App() {
                         <div className="flex items-start gap-2 pt-2 border-t border-white/5">
                           <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
                           <p className="text-[11px] text-amber-400/80 leading-relaxed">
-                            <span className="font-bold text-amber-400">Deposit Policy:</span> The $31.20 deposit (includes processing fee) is{' '}
-                            <span className="font-bold">non-refundable</span>. By proceeding, you acknowledge and agree
-                            to this policy. Please ensure your selected date and time are correct before booking.
-                            The remaining balance is due at the time of your appointment.
+                            {selectedServiceRequiresQuote ? (
+                              <>
+                                <span className="font-bold text-amber-400">Quote Request:</span> No deposit is collected until the studio confirms your final service details.
+                              </>
+                            ) : (
+                              <>
+                                <span className="font-bold text-amber-400">Deposit Policy:</span> The {DEPOSIT_POLICY_LABEL} ({DEPOSIT_DISPLAY} charged today) is{' '}
+                                <span className="font-bold">non-refundable under all circumstances</span>. By proceeding, you acknowledge and agree
+                                to this policy. Please ensure your selected date and time are correct before booking.
+                                The remaining balance is due at the time of your appointment.
+                              </>
+                            )}
                           </p>
                         </div>
                       </div>
@@ -1268,7 +1435,7 @@ export default function App() {
                             Processing...
                           </>
                         ) : (
-                          selectedService?.price === 0 ? 'Request Consultation & Book' : 'Pay Deposit & Book'
+                          selectedServiceRequiresQuote ? 'Request Quote' : 'Pay Deposit & Book'
                         )}
                       </button>
                     </div>
@@ -1781,12 +1948,22 @@ export default function App() {
                             {booking.status}
                           </span>
                           {(booking.status === 'confirmed' || booking.status === 'pending') && (
-                            <button 
-                              onClick={() => cancelBooking(booking.id)}
-                              className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 ml-auto sm:ml-0"
-                            >
-                              Cancel
-                            </button>
+                            <>
+                              {booking.manage_url && (
+                                <a
+                                  href={booking.manage_url}
+                                  className="px-4 py-2 rounded-xl border border-[#ff0090]/30 text-xs font-bold text-[#ff0090] hover:bg-[#ff0090]/10 transition-all duration-300"
+                                >
+                                  Manage
+                                </a>
+                              )}
+                              <button 
+                                onClick={() => cancelBooking(booking.id)}
+                                className="px-4 py-2 rounded-xl border border-white/10 text-xs font-bold hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/20 hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 ml-auto sm:ml-0"
+                              >
+                                Cancel
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1954,6 +2131,78 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Manage Booking Modal */}
+      <AnimatePresence>
+        {isManageModalOpen && manageBooking && (
+          <div className="fixed inset-0 z-[115] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsManageModalOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-pointer"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Manage appointment"
+              className="relative w-full max-w-lg bg-[#151515] rounded-[32px] border border-white/10 shadow-2xl overflow-hidden"
+            >
+              <div className="p-8 border-b border-white/5 flex justify-between items-start">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#ff0090] mb-2">Manage Appointment</p>
+                  <h3 className="text-2xl font-serif font-medium text-white">{manageBooking.service_name}</h3>
+                </div>
+                <button
+                  onClick={() => setIsManageModalOpen(false)}
+                  className="p-2 hover:bg-white/10 rounded-full transition-all text-white"
+                  aria-label="Close manage appointment modal"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="p-8 space-y-5">
+                <div className="rounded-2xl bg-black/30 border border-white/10 p-4 space-y-2 text-sm text-white/70">
+                  <p><span className="text-white font-bold">Date:</span> {new Date(manageBooking.booking_date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
+                  <p><span className="text-white font-bold">Status:</span> {manageBooking.status}</p>
+                  {manageBooking.hair_length && <p><span className="text-white font-bold">Length:</span> {manageBooking.hair_length}</p>}
+                  {manageBooking.hair_color && <p><span className="text-white font-bold">Color:</span> {manageBooking.hair_color}</p>}
+                  <p><span className="text-white font-bold">Deposit:</span> {manageBooking.deposit_policy}</p>
+                  {manageBooking.balance_due_cents > 0 && <p><span className="text-white font-bold">Estimated balance:</span> {formatPrice(manageBooking.balance_due_cents)} due at appointment</p>}
+                </div>
+                {manageBooking.prep_instructions_snapshot && (
+                  <div className="rounded-2xl bg-amber-500/5 border border-amber-500/20 p-4 text-sm text-white/70">
+                    <p className="text-xs font-bold uppercase tracking-widest text-amber-400 mb-2">Prep</p>
+                    <p>{manageBooking.prep_instructions_snapshot}</p>
+                  </div>
+                )}
+                <div className="grid gap-3">
+                  <a
+                    href={`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(manageBooking.service_name)}&dates=${encodeURIComponent(format(new Date(manageBooking.booking_date), "yyyyMMdd'T'HHmmss"))}/${encodeURIComponent(format(new Date(new Date(manageBooking.booking_date).getTime() + manageBooking.duration * 60000), "yyyyMMdd'T'HHmmss"))}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-3 rounded-2xl bg-[#ff0090] text-white text-center font-bold hover:bg-[#ff1a9b] transition-all"
+                  >
+                    Add to Calendar
+                  </a>
+                  {manageBooking.status !== 'cancelled' && manageBooking.status !== 'completed' && (
+                    <button
+                      onClick={cancelManagedBooking}
+                      className="w-full py-3 rounded-2xl border border-red-500/30 text-red-400 font-bold hover:bg-red-500/10 transition-all"
+                    >
+                      Cancel Appointment
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Success Modal */}
       <AnimatePresence>
         {showSuccessModal && (
@@ -1982,8 +2231,23 @@ export default function App() {
               <p className="text-white/60 mb-8 leading-relaxed">
                 {successMode === 'requested'
                   ? "We've received your consultation request and will contact you shortly to confirm the final details."
-                  : "Your deposit was received and your appointment is now confirmed. Check your email for the appointment details and policy reminders."}
+                  : `Your deposit was received: ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today). Your appointment is confirmed, and deposits are non-refundable under all circumstances.`}
               </p>
+              {successBooking && (
+                <div className="mb-6 rounded-2xl bg-black/30 border border-white/10 p-4 text-left text-sm text-white/70 space-y-2">
+                  <p><span className="text-white font-bold">Service:</span> {successBooking.serviceName}</p>
+                  <p><span className="text-white font-bold">Time:</span> {new Date(successBooking.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
+                  <p><span className="text-white font-bold">Prep:</span> Arrive washed, detangled, stretched, and on time.</p>
+                </div>
+              )}
+              {successBooking?.manageToken && (
+                <a
+                  href={`/manage?token=${successBooking.manageToken}`}
+                  className="block w-full py-4 rounded-2xl border border-[#ff0090]/40 text-[#ff0090] font-bold hover:bg-[#ff0090]/10 transition-all duration-300 mb-3"
+                >
+                  Manage Appointment
+                </a>
+              )}
               <button 
                 onClick={() => setShowSuccessModal(false)}
                 className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"

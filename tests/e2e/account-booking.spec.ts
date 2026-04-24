@@ -36,6 +36,27 @@ test('authenticated booking is linked to the customer account', async ({ page })
   await expect(bookingCard.getByTestId('account-booking-status')).toHaveText(/confirmed/i);
 });
 
+test('guest booking is claimed when the customer later logs in with the same email', async ({ page }) => {
+  const customerEmail = 'claimable-guest@example.com';
+  const bookingDate = await getNextBookableDate(page);
+
+  await completeBookingFlow(page, {
+    serviceName: '2 Stitch Cornrows',
+    date: bookingDate,
+    time: '09:00 AM',
+    name: 'Claimable Guest',
+    email: customerEmail,
+    phone: '4045550199',
+  });
+
+  await loginAs(page, 'customer', { email: customerEmail, name: 'Claimable Guest' });
+  await openAccountModal(page);
+
+  const bookingCard = page.getByTestId('account-booking-card').filter({ hasText: '2 Stitch Cornrows' });
+  await expect(bookingCard).toContainText('2 Stitch Cornrows');
+  await expect(bookingCard.getByTestId('account-booking-status')).toHaveText(/confirmed/i);
+});
+
 test('overlapping slot is unavailable after an existing booking is created', async ({ page }) => {
   const bookingDate = await getNextBookableDate(page);
 

@@ -29,16 +29,18 @@ interface AdminPanelProps {
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefreshData }) => {
-  const [activeTab, setActiveTab] = useState<'bookings' | 'services' | 'gallery' | 'settings'>('bookings');
+  const [activeTab, setActiveTab] = useState<'bookings' | 'services' | 'payments' | 'analytics' | 'gallery' | 'settings'>('bookings');
   const [bookings, setBookings] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
+  const [payments, setPayments] = useState<any[]>([]);
+  const [analyticsSummary, setAnalyticsSummary] = useState<any>(null);
   const [gallery, setGallery] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
   const [localBusinessHours, setLocalBusinessHours] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editingService, setEditingService] = useState<any>(null);
-  const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
+  const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids', requires_quote: false, hair_included: true, prep_instructions: '' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
   const [extendingBookingId, setExtendingBookingId] = useState<number | null>(null);
   const [blockedSlots, setBlockedSlots] = useState<any[]>([]);
@@ -67,16 +69,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const fetchData = async () => {
     setIsLoading(true);
     try {
-      const [bRes, sRes, gRes, stRes] = await Promise.all([
+      const [bRes, sRes, gRes, stRes, pRes, aRes] = await Promise.all([
         fetch('/api/admin/bookings'),
         fetch('/api/services'),
         fetch('/api/gallery'),
-        fetch('/api/settings')
+        fetch('/api/settings'),
+        fetch('/api/admin/payments'),
+        fetch('/api/admin/analytics/summary')
       ]);
       
       if (bRes.ok) setBookings(await bRes.json());
       if (sRes.ok) setServices(await sRes.json());
       if (gRes.ok) setGallery(await gRes.json());
+      if (pRes.ok) setPayments(await pRes.json());
+      if (aRes.ok) setAnalyticsSummary(await aRes.json());
       if (stRes.ok) {
         const data = await stRes.json();
         setSettings(data);
@@ -139,7 +145,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         body: JSON.stringify({ ...newService, price: newService.price * 100 })
       });
       if (res.ok) {
-        setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids' });
+        setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids', requires_quote: false, hair_included: true, prep_instructions: '' });
         fetchData();
         onRefreshData();
       } else {
@@ -303,6 +309,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
               {[
                 { id: 'bookings', label: 'Bookings', icon: Calendar },
                 { id: 'services', label: 'Services', icon: Scissors },
+                { id: 'payments', label: 'Payments', icon: DollarSign },
+                { id: 'analytics', label: 'Analytics', icon: AlertCircle },
                 { id: 'gallery', label: 'Gallery', icon: ImageIcon },
                 { id: 'settings', label: 'Settings', icon: SettingsIcon },
               ].map(tab => (
@@ -366,6 +374,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                         <div className="min-w-0">
                           <h4 className="font-bold text-white truncate">{booking.customer_name}</h4>
                           <p className="text-xs text-white/40 truncate">{booking.customer_email}</p>
+                          {booking.booking_type && booking.booking_type !== 'appointment' && (
+                            <p className="text-xs text-amber-300 truncate uppercase tracking-wider">{booking.booking_type.replace('_', ' ')}</p>
+                          )}
                           {/* ADDED: show phone number in admin booking list */}
                           {booking.customer_phone && (
                             <p className="text-xs text-[#ff0090]/70 truncate">📞 {booking.customer_phone}</p>
@@ -426,9 +437,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           className="bg-black border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#ff0090] w-full sm:w-auto"
                         >
                           <option value="pending">Pending</option>
+                          <option value="requested">Requested</option>
                           <option value="confirmed">Confirmed</option>
                           <option value="cancelled">Cancelled</option>
                           <option value="completed">Completed</option>
+                          <option value="no_show">No Show</option>
+                          <option value="declined">Declined</option>
                         </select>
                       </div>
                     </div>
@@ -502,6 +516,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       onChange={e => setNewService({...newService, description: e.target.value})}
                       className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] mb-4 h-24"
                     />
+                    <div className="grid sm:grid-cols-2 gap-3 mb-4">
+                      <label className="flex items-center gap-3 rounded-2xl bg-black border border-white/10 px-4 py-3 text-sm text-white/70">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(newService.requires_quote)}
+                          onChange={e => setNewService({ ...newService, requires_quote: e.target.checked })}
+                          className="accent-[#ff0090]"
+                        />
+                        Quote required
+                      </label>
+                      <label className="flex items-center gap-3 rounded-2xl bg-black border border-white/10 px-4 py-3 text-sm text-white/70">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(newService.hair_included)}
+                          onChange={e => setNewService({ ...newService, hair_included: e.target.checked })}
+                          className="accent-[#ff0090]"
+                        />
+                        Braiding hair included
+                      </label>
+                    </div>
+                    <textarea
+                      placeholder="Prep instructions shown before booking"
+                      value={newService.prep_instructions || ''}
+                      onChange={e => setNewService({...newService, prep_instructions: e.target.value})}
+                      className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] mb-4 h-20"
+                    />
                     <button 
                       onClick={handleAddService}
                       className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] transition-all"
@@ -571,6 +611,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 placeholder="Style description shown to customers..."
                               />
                             </div>
+                            <div className="grid sm:grid-cols-2 gap-2">
+                              <label className="flex items-center gap-2 rounded-xl bg-black border border-white/10 px-3 py-2 text-xs text-white/70">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(editingService.requires_quote)}
+                                  onChange={e => setEditingService({...editingService, requires_quote: e.target.checked})}
+                                  className="accent-[#ff0090]"
+                                />
+                                Quote required
+                              </label>
+                              <label className="flex items-center gap-2 rounded-xl bg-black border border-white/10 px-3 py-2 text-xs text-white/70">
+                                <input
+                                  type="checkbox"
+                                  checked={editingService.hair_included !== false}
+                                  onChange={e => setEditingService({...editingService, hair_included: e.target.checked})}
+                                  className="accent-[#ff0090]"
+                                />
+                                Hair included
+                              </label>
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Prep Instructions</label>
+                              <textarea
+                                value={editingService.prep_instructions || ''}
+                                onChange={e => setEditingService({...editingService, prep_instructions: e.target.value})}
+                                rows={2}
+                                className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] resize-none"
+                                placeholder="Shown to customers before booking..."
+                              />
+                            </div>
                             <div className="flex gap-2">
                               <button
                                 onClick={() => handleUpdateService(service.id, editingService)}
@@ -592,7 +662,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                               <h4 className="font-bold text-white">{service.name}</h4>
                               {/* FIXED: display human-readable duration */}
                               <p className="text-xs text-white/40">
-                                ${service.price / 100} •{' '}
+                                {service.requires_quote ? 'Quote required' : `$${service.price / 100}`} •{' '}
                                 {(() => {
                                   const h = Math.floor(service.duration / 60);
                                   const m = service.duration % 60;
@@ -600,6 +670,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 })()} •{' '}
                                 {service.category}
                               </p>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                {service.requires_quote && <span className="text-[10px] px-2 py-1 rounded-lg bg-[#ff0090]/10 text-[#ff0090] uppercase tracking-wider">Approval first</span>}
+                                {service.hair_included === false && <span className="text-[10px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 uppercase tracking-wider">Bring hair</span>}
+                              </div>
                             </div>
                             <div className="flex gap-2">
                               <button 
@@ -619,6 +693,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                         )}
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'payments' && (
+                <div className="space-y-4">
+                  <div className="p-5 rounded-2xl bg-amber-500/5 border border-amber-500/20 text-sm text-amber-100/80">
+                    Deposits are configured as non-refundable. This ledger is for reconciliation and exception visibility; no automatic deposit refunds are enabled.
+                  </div>
+                  {payments.length === 0 ? (
+                    <div className="text-center py-16 text-white/30 text-sm">No payment records yet.</div>
+                  ) : (
+                    payments.map(payment => (
+                      <div key={payment.id} className="p-5 rounded-2xl bg-white/5 border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                          <h4 className="font-bold text-white">{payment.customer_name || 'Unlinked payment'}</h4>
+                          <p className="text-xs text-white/40">{payment.customer_email || payment.payment_intent_id}</p>
+                          <p className="text-xs text-white/50 mt-1">{payment.service_name || payment.type}</p>
+                        </div>
+                        <div className="text-left sm:text-right">
+                          <p className="font-bold text-[#ff0090]">${(payment.amount_cents / 100).toFixed(2)}</p>
+                          <p className="text-[10px] text-white/40 uppercase tracking-wider">{payment.status}</p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'analytics' && (
+                <div className="space-y-6">
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    {(analyticsSummary?.bookings || []).map((row: any) => (
+                      <div key={`${row.status}-${row.booking_type}`} className="p-5 rounded-2xl bg-white/5 border border-white/5">
+                        <p className="text-[10px] text-white/40 uppercase tracking-wider">{row.booking_type}</p>
+                        <p className="text-2xl font-bold text-white">{row.count}</p>
+                        <p className="text-xs text-[#ff0090]">{row.status}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="p-6 rounded-2xl bg-white/5 border border-white/5">
+                    <h4 className="text-lg font-bold mb-4">Funnel Events - Last 30 Days</h4>
+                    <div className="space-y-2">
+                      {(analyticsSummary?.events || []).map((event: any) => (
+                        <div key={event.event_name} className="flex items-center justify-between text-sm">
+                          <span className="text-white/60">{event.event_name}</span>
+                          <span className="font-bold text-white">{event.count}</span>
+                        </div>
+                      ))}
+                      {(!analyticsSummary?.events || analyticsSummary.events.length === 0) && (
+                        <p className="text-sm text-white/30">No analytics events yet.</p>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -838,6 +965,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                       </select>
                       <span className="text-xs text-white/40">after each appointment</span>
                     </div>
+                  </div>
+
+                  <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">
+                    <h4 className="text-lg font-bold mb-4 flex items-center gap-2">
+                      <AlertCircle size={20} className="text-[#ff0090]" />
+                      Booking Policy Windows
+                    </h4>
+                    <div className="grid sm:grid-cols-3 gap-4">
+                      {[
+                        { key: 'min_lead_time_hours', label: 'Minimum notice' },
+                        { key: 'cancellation_window_hours', label: 'Cancel cutoff' },
+                        { key: 'reschedule_window_hours', label: 'Reschedule cutoff' },
+                      ].map(item => (
+                        <div key={item.key}>
+                          <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">{item.label}</label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              min={0}
+                              max={720}
+                              value={settings[item.key] || 24}
+                              onChange={e => handleUpdateSettings(item.key, Number(e.target.value))}
+                              className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 pr-12 text-sm text-white outline-none focus:border-[#ff0090]"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-white/40">hrs</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-xs text-white/35 leading-relaxed mt-4">
+                      Deposits remain non-refundable even when customers cancel or reschedule. These windows only control what customers can do online.
+                    </p>
                   </div>
 
                   {/* Block Calendar Slots */}
