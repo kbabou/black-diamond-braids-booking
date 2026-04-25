@@ -1839,19 +1839,19 @@ app.get("/api/services", (req, res) => {
   const services = db.prepare(`
     SELECT
       s.*,
-      COALESCE(stats.past_booking_count, 0) as past_booking_count
+      COALESCE(stats.booked_count, 0) as booked_count,
+      COALESCE(stats.booked_count, 0) as past_booking_count
     FROM services s
     LEFT JOIN (
-      SELECT service_id, COUNT(*) as past_booking_count
+      SELECT service_id, COUNT(*) as booked_count
       FROM bookings
       WHERE service_id IS NOT NULL
       AND COALESCE(booking_type, 'appointment') = 'appointment'
       AND status NOT IN ('cancelled', 'declined', 'no_show')
-      AND CAST(strftime('%s', booking_date) AS INTEGER) < strftime('%s', 'now')
       GROUP BY service_id
     ) stats ON stats.service_id = s.id
     WHERE s.active = 1
-    ORDER BY past_booking_count DESC, category ASC, id ASC
+    ORDER BY booked_count DESC, name COLLATE NOCASE ASC, id ASC
   `).all() as any[];
   const variants = db.prepare("SELECT * FROM service_variants WHERE active = 1 ORDER BY sort_order, id").all() as any[];
   const options = db.prepare("SELECT * FROM service_options WHERE active = 1 ORDER BY sort_order, id").all() as any[];
