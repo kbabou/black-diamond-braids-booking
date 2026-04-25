@@ -1258,6 +1258,39 @@ function scheduleReminderJobs(bookingId: number | string, booking: any) {
   }
 }
 
+function autoCompletePastBookings() {
+  const candidates = db.prepare(`
+    SELECT id, booking_date
+    FROM bookings
+    WHERE status = 'confirmed'
+    AND COALESCE(booking_type, 'appointment') = 'appointment'
+    AND CAST(strftime('%s', booking_date, '+24 hours') AS INTEGER) <= strftime('%s', 'now')
+  `).all() as Array<{ id: number; booking_date: string }>;
+
+  if (candidates.length === 0) return 0;
+
+  const completeBooking = db.transaction((rows: Array<{ id: number; booking_date: string }>) => {
+    for (const booking of rows) {
+      db.prepare(`
+        UPDATE bookings
+        SET status = 'completed',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(booking.id);
+      recordBookingEvent({
+        bookingId: booking.id,
+        actorType: 'system',
+        eventType: 'booking_auto_completed',
+        message: 'Booking automatically marked completed 24 hours after the appointment start time.',
+      });
+    }
+  });
+
+  completeBooking(candidates);
+  io.emit("booking:updated");
+  return candidates.length;
+}
+
 async function processNotificationJobs() {
   if (!gmailTransporter && !resend) return;
 
@@ -1586,6 +1619,7 @@ function cancelBookingRecord(booking: any, actorType: 'customer' | 'admin' | 'ma
 }
 
 app.get("/api/my-bookings", authenticate, (req: any, res) => {
+  autoCompletePastBookings();
   claimGuestBookingsForUser(Number(req.user.id), String(req.user.email || '').toLowerCase());
   const bookings = db.prepare(`
     SELECT
@@ -1801,7 +1835,24 @@ app.post("/api/manage-booking/:token/cancel", (req, res) => {
 // Public API Routes
 // ──────────────────────────────────────────────────
 app.get("/api/services", (req, res) => {
-  const services = db.prepare("SELECT * FROM services WHERE active = 1 ORDER BY category, id").all() as any[];
+  autoCompletePastBookings();
+  const services = db.prepare(`
+    SELECT
+      s.*,
+      COALESCE(stats.past_booking_count, 0) as past_booking_count
+    FROM services s
+    LEFT JOIN (
+      SELECT service_id, COUNT(*) as past_booking_count
+      FROM bookings
+      WHERE service_id IS NOT NULL
+      AND COALESCE(booking_type, 'appointment') = 'appointment'
+      AND status NOT IN ('cancelled', 'declined', 'no_show')
+      AND CAST(strftime('%s', booking_date) AS INTEGER) < strftime('%s', 'now')
+      GROUP BY service_id
+    ) stats ON stats.service_id = s.id
+    WHERE s.active = 1
+    ORDER BY past_booking_count DESC, category ASC, id ASC
+  `).all() as any[];
   const variants = db.prepare("SELECT * FROM service_variants WHERE active = 1 ORDER BY sort_order, id").all() as any[];
   const options = db.prepare("SELECT * FROM service_options WHERE active = 1 ORDER BY sort_order, id").all() as any[];
   const questions = db.prepare("SELECT * FROM service_intake_questions WHERE active = 1 ORDER BY sort_order, id").all() as any[];
@@ -2189,6 +2240,7 @@ app.delete("/api/admin/blocked-slots/:id", authenticateAdmin, (req, res) => {
 });
 
 app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {
+  autoCompletePastBookings();
   const bookings = db.prepare(`
     SELECT
       b.*,
@@ -2276,6 +2328,7 @@ app.get("/api/admin/payments", authenticateAdmin, (_req, res) => {
 });
 
 app.get("/api/admin/analytics/summary", authenticateAdmin, (_req, res) => {
+  autoCompletePastBookings();
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const eventRows = db.prepare(`
     SELECT event_name, COUNT(*) as count
@@ -3110,6 +3163,14 @@ setInterval(() => {
   processNotificationJobs().catch((err) => console.error("[Notifications] Job processing failed:", err));
 }, 60 * 1000);
 
+setInterval(() => {
+  try {
+    autoCompletePastBookings();
+  } catch (err) {
+    console.error("[Bookings] Auto-complete sweep failed:", err);
+  }
+}, 60 * 60 * 1000);
+
 // ──────────────────────────────────────────────────
 // Vite middleware for development, static files for production
 // ──────────────────────────────────────────────────
@@ -3131,6 +3192,14 @@ if (process.env.NODE_ENV !== "production") {
 }
 
 server.listen(PORT, "0.0.0.0", () => {
+  try {
+    const completedCount = autoCompletePastBookings();
+    if (completedCount > 0) {
+      console.log(`[Bookings] Auto-completed ${completedCount} past appointment(s) on startup.`);
+    }
+  } catch (err) {
+    console.error("[Bookings] Startup auto-complete sweep failed:", err);
+  }
   console.log(`Server running on port ${PORT}`);
   console.log(`App URL: ${APP_URL}`);
   if (!process.env.STRIPE_SECRET_KEY) console.warn("WARNING: STRIPE_SECRET_KEY not set — payments disabled");
