@@ -43,6 +43,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
   const [extendingBookingId, setExtendingBookingId] = useState<number | null>(null);
+  const [reschedulingBookingId, setReschedulingBookingId] = useState<number | null>(null);
+  const [rescheduleDraft, setRescheduleDraft] = useState({ date: '', time: '09:00' });
   const [blockedSlots, setBlockedSlots] = useState<any[]>([]);
   const [newBlock, setNewBlock] = useState({ date: '', time: '09:00', duration: 60, label: '' });
 
@@ -134,6 +136,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       }
     } catch (err) {
       alert("Failed to extend booking time");
+    }
+  };
+
+  const startRescheduleBooking = (booking: any) => {
+    const bookingDate = new Date(booking.booking_date);
+    const date = bookingDate.toISOString().slice(0, 10);
+    const time = bookingDate.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+    setReschedulingBookingId(booking.id);
+    setRescheduleDraft({ date, time });
+  };
+
+  const handleRescheduleBooking = async (id: number) => {
+    if (!rescheduleDraft.date || !rescheduleDraft.time) {
+      alert('Please select a new date and time.');
+      return;
+    }
+
+    try {
+      const nextDate = new Date(`${rescheduleDraft.date}T${rescheduleDraft.time}:00`);
+      const res = await fetch(`/api/admin/bookings/${id}/reschedule`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: nextDate.toISOString() })
+      });
+      if (res.ok) {
+        setReschedulingBookingId(null);
+        setRescheduleDraft({ date: '', time: '09:00' });
+        fetchData();
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Failed to reschedule booking' }));
+        alert(data.error || 'Failed to reschedule booking');
+      }
+    } catch (err) {
+      alert("Failed to reschedule booking");
     }
   };
 
@@ -400,32 +436,72 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           </div>
                           {/* Extend time for this specific appointment */}
                           {booking.status !== 'cancelled' && (
-                            extendingBookingId === booking.id ? (
-                              <div className="flex flex-wrap gap-2 mt-2">
-                                {[15, 30, 45, 60, 90, 120].map(mins => (
+                            <div className="mt-2 space-y-2">
+                              {extendingBookingId === booking.id ? (
+                                <div className="flex flex-wrap gap-2">
+                                  {[15, 30, 45, 60, 90, 120].map(mins => (
+                                    <button
+                                      key={mins}
+                                      onClick={() => handleExtendBooking(booking.id, mins)}
+                                      className="px-2 py-1 rounded-lg bg-[#ff0090]/10 text-[#ff0090] text-[10px] font-bold hover:bg-[#ff0090]/20 transition-all"
+                                    >
+                                      +{mins >= 60 ? `${mins/60}h` : `${mins}m`}
+                                    </button>
+                                  ))}
                                   <button
-                                    key={mins}
-                                    onClick={() => handleExtendBooking(booking.id, mins)}
-                                    className="px-2 py-1 rounded-lg bg-[#ff0090]/10 text-[#ff0090] text-[10px] font-bold hover:bg-[#ff0090]/20 transition-all"
+                                    onClick={() => setExtendingBookingId(null)}
+                                    className="px-2 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-white/10 transition-all"
                                   >
-                                    +{mins >= 60 ? `${mins/60}h` : `${mins}m`}
+                                    Cancel
                                   </button>
-                                ))}
-                                <button
-                                  onClick={() => setExtendingBookingId(null)}
-                                  className="px-2 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-white/10 transition-all"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() => setExtendingBookingId(booking.id)}
-                                className="mt-2 px-3 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-[#ff0090]/10 hover:text-[#ff0090] transition-all"
-                              >
-                                + Extend Time
-                              </button>
-                            )
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    onClick={() => setExtendingBookingId(booking.id)}
+                                    className="px-3 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-[#ff0090]/10 hover:text-[#ff0090] transition-all"
+                                  >
+                                    + Extend Time
+                                  </button>
+                                  <button
+                                    onClick={() => startRescheduleBooking(booking)}
+                                    data-testid="admin-booking-reschedule"
+                                    className="px-3 py-1 rounded-lg bg-white/5 text-white/40 text-[10px] hover:bg-[#ff0090]/10 hover:text-[#ff0090] transition-all"
+                                  >
+                                    Reschedule
+                                  </button>
+                                </div>
+                              )}
+
+                              {reschedulingBookingId === booking.id && (
+                                <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-black/40 border border-white/10 p-3">
+                                  <input
+                                    type="date"
+                                    value={rescheduleDraft.date}
+                                    onChange={(e) => setRescheduleDraft({ ...rescheduleDraft, date: e.target.value })}
+                                    className="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#ff0090]"
+                                  />
+                                  <input
+                                    type="time"
+                                    value={rescheduleDraft.time}
+                                    onChange={(e) => setRescheduleDraft({ ...rescheduleDraft, time: e.target.value })}
+                                    className="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#ff0090]"
+                                  />
+                                  <button
+                                    onClick={() => handleRescheduleBooking(booking.id)}
+                                    className="px-3 py-2 rounded-xl bg-[#ff0090] text-white text-[10px] font-bold hover:bg-[#ff1a9b] transition-all"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    onClick={() => setReschedulingBookingId(null)}
+                                    className="px-3 py-2 rounded-xl bg-white/5 text-white/40 text-[10px] hover:bg-white/10 transition-all"
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>

@@ -115,6 +115,51 @@ test('admin cancellation releases the booked calendar slot', async ({ page }) =>
   expect(cancelledSlotStillBlocks).toBeFalsy();
 });
 
+test('admin can reschedule a confirmed booking', async ({ page }) => {
+  const customerEmail = 'admin-reschedule@example.com';
+  const bookingDate = await getNextBookableDate(page);
+  const nextBookingDate = await page.evaluate(async (currentDate) => {
+    const response = await fetch('/api/settings');
+    const settings = await response.json();
+    const businessHours = settings.business_hours || {};
+    const candidate = new Date(`${currentDate}T12:00:00`);
+
+    for (let i = 1; i <= 21; i += 1) {
+      const next = new Date(candidate);
+      next.setDate(candidate.getDate() + i);
+      const dayConfig = businessHours[next.getDay()];
+      if (dayConfig?.active) {
+        return next.toLocaleDateString('en-CA');
+      }
+    }
+
+    throw new Error('No second active business day found in the next 21 days');
+  }, bookingDate);
+
+  await loginAs(page, 'customer', { email: customerEmail, name: 'Admin Reschedule' });
+  await completeBookingFlow(page, {
+    serviceName: '2 Stitch Cornrows',
+    date: bookingDate,
+    time: '09:00 AM',
+    name: 'Admin Reschedule',
+    email: customerEmail,
+    phone: '4045550114',
+  });
+
+  await loginAs(page, 'admin', { email: 'admin@example.com', name: 'Salon Admin' });
+  await openAdminPanel(page);
+  const adminBooking = page.getByTestId('admin-booking-card').filter({ hasText: customerEmail });
+  await adminBooking.getByTestId('admin-booking-reschedule').click();
+  await adminBooking.locator('input[type="date"]').fill(nextBookingDate);
+  await adminBooking.locator('input[type="time"]').fill('11:00');
+  await adminBooking.getByRole('button', { name: 'Save' }).click();
+  await expect(adminBooking).toContainText('11:00 AM');
+
+  await loginAs(page, 'customer', { email: customerEmail, name: 'Admin Reschedule' });
+  await openAccountModal(page);
+  await expect(page.getByTestId('account-booking-card').filter({ hasText: '2 Stitch Cornrows' })).toContainText('11:00 AM');
+});
+
 test('admin sees custom consultation requests as pending', async ({ page }) => {
   const customerEmail = 'pending-customer@example.com';
   const bookingDate = await getNextBookableDate(page);

@@ -1697,6 +1697,54 @@ app.post("/api/manage-booking/:token/reschedule", (req, res) => {
   res.json({ success: true, booking_date: date });
 });
 
+app.post("/api/admin/bookings/:id/reschedule", authenticateAdmin, (req, res) => {
+  const { date } = req.body;
+  if (!date || typeof date !== 'string' || Number.isNaN(new Date(date).getTime())) {
+    return res.status(400).json({ error: "Valid new date required" });
+  }
+
+  const booking = db.prepare(`
+    SELECT
+      b.*,
+      COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name
+    FROM bookings b
+    LEFT JOIN services s ON b.service_id = s.id
+    WHERE b.id = ?
+  `).get(req.params.id) as any;
+  if (!booking) return res.status(404).json({ error: "Booking not found" });
+  if (booking.status === 'cancelled' || booking.status === 'completed' || booking.status === 'declined' || booking.status === 'no_show') {
+    return res.status(400).json({ error: "Only active bookings can be rescheduled" });
+  }
+  if (booking.booking_type !== 'appointment') {
+    return res.status(400).json({ error: "Requests must be confirmed before they can be rescheduled." });
+  }
+
+  if (new Date(date).getTime() <= Date.now()) {
+    return res.status(400).json({ error: "New appointment time must be in the future" });
+  }
+  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id })) {
+    return res.status(409).json({ error: "That time is no longer available." });
+  }
+
+  const oldDate = booking.booking_date;
+  db.prepare(`
+    UPDATE bookings
+    SET booking_date = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(date, booking.id);
+  db.prepare("UPDATE notification_jobs SET status = 'cancelled' WHERE booking_id = ? AND status = 'pending'").run(booking.id);
+  scheduleReminderJobs(booking.id, { ...booking, booking_date: date });
+  recordBookingEvent({
+    bookingId: booking.id,
+    actorType: 'admin',
+    eventType: 'booking_rescheduled',
+    message: 'Admin rescheduled booking.',
+    metadata: { oldDate, newDate: date },
+  });
+  io.emit("booking:updated");
+  res.json({ success: true, booking_date: date });
+});
+
 app.get("/api/manage-booking/:token", (req, res) => {
   const token = sanitizeString(req.params.token || '', 80);
   if (!token) return res.status(400).json({ error: "Manage token required" });
