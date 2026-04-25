@@ -285,7 +285,7 @@ try { db.exec("ALTER TABLE bookings ADD COLUMN prep_instructions_snapshot TEXT")
 try { db.exec("ALTER TABLE bookings ADD COLUMN cancelled_at TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN cancel_reason TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN rescheduled_from_booking_id INTEGER"); } catch (e) {}
-try { db.exec("ALTER TABLE bookings ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN updated_at TEXT"); } catch (e) {}
 
 try { db.exec("ALTER TABLE services ADD COLUMN requires_quote INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
 try { db.exec("ALTER TABLE services ADD COLUMN hair_included INTEGER NOT NULL DEFAULT 1"); } catch (e) {}
@@ -1264,7 +1264,8 @@ function autoCompletePastBookings() {
     FROM bookings
     WHERE status = 'confirmed'
     AND COALESCE(booking_type, 'appointment') = 'appointment'
-    AND CAST(strftime('%s', booking_date, '+24 hours') AS INTEGER) <= strftime('%s', 'now')
+    AND strftime('%s', booking_date) IS NOT NULL
+    AND CAST(strftime('%s', booking_date) AS INTEGER) <= CAST(strftime('%s', 'now', '-24 hours') AS INTEGER)
   `).all() as Array<{ id: number; booking_date: string }>;
 
   if (candidates.length === 0) return 0;
@@ -1835,7 +1836,6 @@ app.post("/api/manage-booking/:token/cancel", (req, res) => {
 // Public API Routes
 // ──────────────────────────────────────────────────
 app.get("/api/services", (req, res) => {
-  autoCompletePastBookings();
   const services = db.prepare(`
     SELECT
       s.*,
