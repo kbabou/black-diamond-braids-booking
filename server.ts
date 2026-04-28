@@ -1325,7 +1325,11 @@ async function processNotificationJobs() {
 function isSlotAvailable(
   dateStr: string,
   durationMins: number,
-  options?: { excludeSessionId?: string; excludeBookingId?: number | string | null },
+  options?: {
+    excludeSessionId?: string;
+    excludeBookingId?: number | string | null;
+    allowBufferAfterBusinessHours?: boolean;
+  },
 ) {
   const date = new Date(dateStr);
   const requestedStart = date.getTime();
@@ -1355,10 +1359,13 @@ function isSlotAvailable(
       const dayEnd = new Date(date);
       dayEnd.setHours(endH, endM, 0, 0);
 
+      const serviceEnd = requestedStart + durationMins * 60 * 1000;
+      const businessHoursEnd = options?.allowBufferAfterBusinessHours ? serviceEnd : requestedEnd;
+
       if (
         requestedStart < dayStart.getTime() ||
         requestedStart > latestBookingStart.getTime() ||
-        requestedEnd > dayEnd.getTime()
+        businessHoursEnd > dayEnd.getTime()
       ) {
         return false;
       }
@@ -1668,7 +1675,7 @@ app.post("/api/bookings/reschedule", authenticate, (req: any, res) => {
     return res.status(400).json({ error: `Online rescheduling closes ${getNumericSetting('reschedule_window_hours', 24)} hours before your appointment. Please text the studio. Deposits remain non-refundable.` });
   }
   if (new Date(date).getTime() <= Date.now()) return res.status(400).json({ error: "New appointment time must be in the future" });
-  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id })) {
+  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id, allowBufferAfterBusinessHours: true })) {
     return res.status(409).json({ error: "That time is no longer available." });
   }
 
