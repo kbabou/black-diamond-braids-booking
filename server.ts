@@ -1716,7 +1716,7 @@ app.post("/api/manage-booking/:token/reschedule", (req, res) => {
     return res.status(400).json({ error: `Online rescheduling closes ${rescheduleWindowHours} hours before your appointment. Please text the studio. Deposits remain non-refundable.` });
   }
   if (new Date(date).getTime() <= Date.now()) return res.status(400).json({ error: "New appointment time must be in the future" });
-  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id })) {
+  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id, allowBufferAfterBusinessHours: true })) {
     return res.status(409).json({ error: "That time is no longer available." });
   }
 
