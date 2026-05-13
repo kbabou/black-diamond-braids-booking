@@ -996,7 +996,7 @@ export default function App() {
                   <div className="flex text-[#ff0090] mb-0.5">
                     {[1,2,3,4,5].map(i => <Star key={i} size={12} fill="currentColor" />)}
                   </div>
-                  <p className="text-xs font-bold text-white">500+ Happy Clients</p>
+                  <p className="text-xs font-bold text-white">Happy Clients</p>
                 </div>
               </div>
             </motion.div>
@@ -1594,7 +1594,7 @@ export default function App() {
               </span>
               <h2 className="text-4xl sm:text-5xl font-serif font-medium mb-4">Real Words From Real Clients</h2>
               <p className="text-white/60 leading-relaxed">
-                A few highlights from happy clients. We can keep these updated manually without any third-party API costs.
+                A few kind words from clients we’re proud to serve.
               </p>
             </div>
             <a
