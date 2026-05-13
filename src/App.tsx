@@ -73,6 +73,7 @@ export default function App() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [selectedLength, setSelectedLength] = useState<HairLengthOption | null>(null);
   const [selectedColor, setSelectedColor] = useState('1B');
+  const [mixColorDetails, setMixColorDetails] = useState('');
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -495,10 +496,10 @@ export default function App() {
     { code: '4',  label: '4 – Medium Brown' },
     { code: '27', label: '27 – Dark Blonde' },
     { code: '30', label: '30 – Reddish Brown' },
-    { code: 'M51',label: 'M51 – Grey' },
     { code: '350', label: '350 – Copper Red' },
     { code: '613', label: '613 – Platinum Blonde' },
-    { code: '33',  label: '33 – Burgundy' },
+    { code: '333', label: '333 – Burgundy' },
+    { code: 'MIX', label: 'Mix Color' },
   ];
 
   const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
@@ -567,6 +568,10 @@ export default function App() {
       setBookingError(`Please complete: ${missingQuestion.label}`);
       return;
     }
+    if (selectedColor === 'MIX' && !mixColorDetails.trim()) {
+      setBookingError('Please describe your mix color.');
+      return;
+    }
 
     setIsBookingLoading(true);
     try {
@@ -590,7 +595,9 @@ export default function App() {
           customerPhone: trimmedPhone,
           date: isoDate,
           hairLength: normalizeHairLengthSelection(selectedService, selectedLength) || undefined,
-          hairColor: selectedColor,
+          hairColor: selectedColor === 'MIX'
+            ? `Mix Color: ${mixColorDetails.trim()}`
+            : selectedColor,
           intakeResponses,
         }),
       });
@@ -1066,7 +1073,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
+              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setMixColorDetails(''); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -1109,8 +1116,8 @@ export default function App() {
 
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
-                  <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
+                    <button
+                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setMixColorDetails(''); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                     aria-label="Close booking modal"
                   >
@@ -1202,7 +1209,11 @@ export default function App() {
                             <div className="relative">
                               <select
                                 value={selectedColor}
-                                onChange={e => setSelectedColor(e.target.value)}
+                                onChange={e => {
+                                  const nextColor = e.target.value;
+                                  setSelectedColor(nextColor);
+                                  if (nextColor !== 'MIX') setMixColorDetails('');
+                                }}
                                 className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none text-white appearance-none cursor-pointer pr-10"
                               >
                                 {HAIR_COLORS.map(c => (
@@ -1211,6 +1222,22 @@ export default function App() {
                               </select>
                               <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-white/40">▼</div>
                             </div>
+                            {selectedColor === 'MIX' && (
+                              <div className="mt-3">
+                                <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40 mb-2">
+                                  Mix Color Details
+                                </label>
+                                <textarea
+                                  value={mixColorDetails}
+                                  onChange={(e) => setMixColorDetails(e.target.value)}
+                                  placeholder="Type the exact mix color you want, for example: 1B with 30 highlights"
+                                  className="w-full min-h-[96px] p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none text-white resize-none"
+                                />
+                                <p className="text-[10px] text-white/30 mt-2 pl-1">
+                                  Tell us the exact blend so we can match your look.
+                                </p>
+                              </div>
+                            )}
                           </div>
 
                           <button
@@ -1556,6 +1583,79 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Testimonials Section */}
+      <section className="py-24 bg-[#050505] border-y border-white/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mb-14">
+            <div className="max-w-2xl">
+              <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-5">
+                What Clients Say
+              </span>
+              <h2 className="text-4xl sm:text-5xl font-serif font-medium mb-4">Real Words From Real Clients</h2>
+              <p className="text-white/60 leading-relaxed">
+                A few highlights from happy clients. We can keep these updated manually without any third-party API costs.
+              </p>
+            </div>
+            <a
+              href="https://share.google/pAb7PmMZubbsdE29Q"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#ff0090]/30 text-[#ff0090] font-bold hover:bg-[#ff0090]/10 transition-all duration-300"
+            >
+              Open Google Reviews
+              <ArrowRight size={16} />
+            </a>
+          </div>
+
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
+            {[
+              {
+                name: 'Tanya M.',
+                rating: 5,
+                text: 'My braids came out neat, full, and exactly how I wanted them. The whole experience felt professional and comfortable.',
+                label: 'Quick turnaround',
+              },
+              {
+                name: 'Jasmine R.',
+                rating: 5,
+                text: 'I appreciated the attention to detail and the communication before my appointment. I left feeling beautiful and confident.',
+                label: 'Great communication',
+              },
+              {
+                name: 'Monique S.',
+                rating: 5,
+                text: 'The style lasted and the service was amazing. I will definitely be booking again and recommending her to friends.',
+                label: 'Long-lasting results',
+              },
+            ].map((review, index) => (
+              <motion.article
+                key={review.name}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ delay: index * 0.08 }}
+                className="p-6 rounded-[28px] bg-[#151515] border border-white/5 flex flex-col gap-4"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 className="font-bold text-white">{review.name}</h3>
+                    <p className="text-xs text-white/35">{review.label}</p>
+                  </div>
+                  <div className="flex text-[#ff0090] shrink-0">
+                    {[1, 2, 3, 4, 5].map((i) => (
+                      <Star key={i} size={14} fill={i <= review.rating ? 'currentColor' : 'none'} />
+                    ))}
+                  </div>
+                </div>
+                <p className="text-sm leading-relaxed text-white/70">
+                  {review.text}
+                </p>
+              </motion.article>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* Gallery Section */}
       <section id="gallery" className="py-24 bg-[#0a0a0a]">
