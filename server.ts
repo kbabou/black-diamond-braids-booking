@@ -37,6 +37,9 @@ if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder("ipv4first");
 }
 
+if (process.env.NODE_ENV !== "production") {
+  dotenv.config({ path: ".env.local", override: true });
+}
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1938,6 +1941,7 @@ app.post("/api/waitlist", rateLimit(60 * 1000, 10), (req, res) => {
 app.get("/api/config", (req, res) => {
   res.json({
     googleClientId: process.env.VITE_GOOGLE_CLIENT_ID || "",
+    stripePublishableKey: process.env.VITE_STRIPE_PUBLISHABLE_KEY || process.env.STRIPE_PUBLISHABLE_KEY || "",
     depositAmountCents: DEPOSIT_AMOUNT_CENTS,
     depositBaseAmountCents: DEPOSIT_BASE_AMOUNT_CENTS,
     depositDisplay: DEPOSIT_DISPLAY,
@@ -2524,20 +2528,6 @@ function normalizeIntakeResponses(raw: unknown, service: any) {
   return normalized;
 }
 
-async function getOrCreateStripeCustomer(email: string, name: string, phone: string | null) {
-  if (!stripe) return null;
-  const existing = await stripe.customers.list({ email, limit: 1 });
-  if (existing.data[0]) return existing.data[0].id;
-
-  const created = await stripe.customers.create({
-    email,
-    name,
-    phone: phone || undefined,
-    metadata: { source: 'black_diamond_braids_booking' },
-  });
-  return created.id;
-}
-
 function insertPaymentTransaction({
   bookingId,
   bookingAttemptId,
@@ -2774,7 +2764,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   try {
     attemptId = crypto.randomUUID();
     const holdExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-    const stripeCustomerId = await getOrCreateStripeCustomer(bookingEmail, safeCustomerName, safeCustomerPhone);
+    const stripeCustomerId = null;
 
     const createAttemptAndHold = db.transaction(() => {
       if (!isSlotAvailable(date, effectiveDuration)) {
@@ -2840,10 +2830,11 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         },
       ],
       mode: "payment",
-      success_url: `${APP_URL}/?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${APP_URL}/`,
-      customer: stripeCustomerId || undefined,
-      customer_email: stripeCustomerId ? undefined : bookingEmail,
+      ui_mode: "embedded",
+      redirect_on_completion: "never",
+      return_url: `${APP_URL}/?session_id={CHECKOUT_SESSION_ID}`,
+      customer_email: bookingEmail,
+      customer_creation: "if_required",
       // ADDED: Expire checkout sessions after 30 minutes
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
       metadata: {
@@ -2877,7 +2868,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
 
     db.prepare("UPDATE slot_holds SET session_id = ? WHERE session_id = ?").run(session.id, attemptId);
 
-    res.json({ id: session.id, url: session.url });
+    res.json({ id: session.id, clientSecret: session.client_secret });
   } catch (err: any) {
     console.error("Stripe checkout error:", err);
     if (attemptId) {

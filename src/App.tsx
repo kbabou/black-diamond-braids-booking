@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { loadStripe } from '@stripe/stripe-js';
+import type { Stripe } from '@stripe/stripe-js';
+import { EmbeddedCheckout, EmbeddedCheckoutProvider } from '@stripe/react-stripe-js';
 import { AdminPanel } from './components/AdminPanel';
 import { cn } from './lib/utils';
 import {
@@ -102,6 +105,10 @@ export default function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
+  const [stripePromise, setStripePromise] = useState<Promise<Stripe | null> | null>(null);
+  const [checkoutClientSecret, setCheckoutClientSecret] = useState<string | null>(null);
+  const [checkoutSessionId, setCheckoutSessionId] = useState<string | null>(null);
+  const [isCheckoutConfirming, setIsCheckoutConfirming] = useState(false);
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false); // Privacy policy modal
@@ -169,9 +176,22 @@ export default function App() {
     // Fetch public config (Google Client ID) from server so it works in production
     fetch('/api/config').then(r => r.json()).then(cfg => {
       if (cfg.googleClientId) setGoogleClientId(cfg.googleClientId);
+      if (cfg.stripePublishableKey) setStripePromise(loadStripe(cfg.stripePublishableKey));
     }).catch(() => {});
     Promise.all([fetchUser(), fetchBookedSlots(), fetchServices(), fetchGallery(), fetchSettings()])
       .finally(() => setIsInitialLoading(false)); // ADDED: mark initial load complete
+  }, []);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('stripePreview') !== '1') return;
+
+    setCheckoutClientSecret('preview');
+    setCheckoutSessionId('preview-session');
+    setBookingStep(4);
+    setIsBookingModalOpen(true);
   }, []);
 
   useEffect(() => {
@@ -476,6 +496,23 @@ export default function App() {
   const [bookingError, setBookingError] = useState('');
   const lengthColorRef = useRef<HTMLDivElement>(null);
 
+  const resetBookingForm = () => {
+    setIsBookingModalOpen(false);
+    setCustomerPhone('');
+    setBookingError('');
+    setSelectedLength(null);
+    setSelectedColor('1B');
+    setMixColorDetails('');
+    setSelectedService(null);
+    setSelectedTime(null);
+    setBookingDate(null);
+    setBookingStep(1);
+    setIntakeResponses({});
+    setCheckoutClientSecret(null);
+    setCheckoutSessionId(null);
+    setIsCheckoutConfirming(false);
+  };
+
   // Auto-scroll to the length/color options when a service is selected
   useEffect(() => {
     if (selectedService && bookingStep === 1) {
@@ -507,6 +544,7 @@ export default function App() {
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
   const selectedServiceIsConsultation = selectedService?.price === 0;
+  const isCheckoutPreview = checkoutClientSecret === 'preview';
   const bufferMinutes = Number(settings.buffer_minutes || 0);
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
@@ -539,6 +577,8 @@ export default function App() {
 
   const handleBooking = async () => {
     setBookingError('');
+    setCheckoutClientSecret(null);
+    setCheckoutSessionId(null);
 
     if (!selectedService || !bookingDate || !customerName || !customerEmail || !selectedTime) return;
 
@@ -572,6 +612,10 @@ export default function App() {
       setBookingError('Please describe your mix color.');
       return;
     }
+    if (!selectedServiceIsConsultation && !stripePromise) {
+      setBookingError('Stripe checkout is not configured. Please contact the studio.');
+      return;
+    }
 
     setIsBookingLoading(true);
     try {
@@ -603,18 +647,31 @@ export default function App() {
       });
 
       const data = await response.json();
-      if (data.url) {
+      if (!response.ok) {
+        setBookingError(data.error || 'Could not initiate payment. Please try again.');
+      } else if (data.clientSecret && data.id) {
         fetch('/api/analytics/event', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            eventName: selectedServiceIsConsultation ? 'booking_request_submitted' : 'checkout_started',
+            eventName: 'checkout_started',
             customerEmail: customerEmail.trim().toLowerCase(),
             metadata: { serviceId: selectedService.id, serviceName: selectedService.name },
           }),
         }).catch(() => {});
-        window.location.href = data.url;
+        setCheckoutClientSecret(data.clientSecret);
+        setCheckoutSessionId(data.id);
+        setBookingStep(4);
       } else if (data.success && data.url) {
+        fetch('/api/analytics/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventName: 'booking_request_submitted',
+            customerEmail: customerEmail.trim().toLowerCase(),
+            metadata: { serviceId: selectedService.id, serviceName: selectedService.name },
+          }),
+        }).catch(() => {});
         window.location.href = data.url;
       } else {
         setBookingError(data.error || 'Could not initiate payment. Please try again.');
@@ -624,6 +681,34 @@ export default function App() {
       setBookingError('Network error. Please check your connection and try again.');
     } finally {
       setIsBookingLoading(false);
+    }
+  };
+
+  const handleEmbeddedCheckoutComplete = async () => {
+    if (!checkoutSessionId || isCheckoutConfirming) return;
+    setIsCheckoutConfirming(true);
+    setBookingError('');
+
+    try {
+      const response = await fetch(`/api/booking-confirm?session_id=${encodeURIComponent(checkoutSessionId)}`);
+      const data = await response.json();
+
+      if (data.success) {
+        setSuccessMode('confirmed');
+        setSuccessBooking(data.booking || null);
+        setShowSuccessModal(true);
+        setIsBookingModalOpen(false);
+        setCheckoutClientSecret(null);
+        setCheckoutSessionId(null);
+        fetchBookedSlots();
+        fetchMyBookings();
+      } else {
+        setBookingError(data.message || data.error || 'Payment finished, but your booking needs manual review. Please text the studio.');
+      }
+    } catch (err) {
+      setBookingError('Payment finished, but we could not confirm the booking in-app. Please text the studio.');
+    } finally {
+      setIsCheckoutConfirming(false);
     }
   };
 
@@ -1073,7 +1158,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setMixColorDetails(''); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
+              onClick={resetBookingForm}
               role="button"
               className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             />
@@ -1105,6 +1190,12 @@ export default function App() {
                         <div className="w-8 h-8 rounded-full border border-[#ff0090] flex items-center justify-center text-xs font-bold text-[#ff0090]">3</div>
                         <span className="text-sm font-medium">Details</span>
                       </div>
+                      {!selectedServiceIsConsultation && (
+                        <div className={cn("flex items-center gap-3 transition-opacity", bookingStep >= 4 ? "opacity-100" : "opacity-40")}>
+                          <div className="w-8 h-8 rounded-full border border-[#ff0090] flex items-center justify-center text-xs font-bold text-[#ff0090]">4</div>
+                          <span className="text-sm font-medium">Secure Payment</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                   {/* UPDATED: $30 flat deposit + non-refundable notice */}
@@ -1117,7 +1208,7 @@ export default function App() {
                 {/* Content */}
                 <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
                     <button
-                    onClick={() => { setIsBookingModalOpen(false); setCustomerPhone(''); setBookingError(''); setSelectedLength(null); setSelectedColor('1B'); setMixColorDetails(''); setSelectedService(null); setSelectedTime(null); setBookingDate(null); setBookingStep(1); setIntakeResponses({}); }}
+                    onClick={resetBookingForm}
                     className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
                     aria-label="Close booking modal"
                   >
@@ -1502,6 +1593,115 @@ export default function App() {
                           selectedServiceIsConsultation ? 'Request Consultation' : 'Pay Deposit & Book'
                         )}
                       </button>
+                    </div>
+                  )}
+
+                  {bookingStep === 4 && checkoutClientSecret && checkoutSessionId && (
+                    <div className="space-y-5">
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => {
+                            setCheckoutClientSecret(null);
+                            setCheckoutSessionId(null);
+                            setBookingStep(3);
+                          }}
+                          data-testid="booking-back-to-details"
+                          className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
+                          disabled={isCheckoutConfirming}
+                        >
+                          <ArrowLeft size={20} />
+                        </button>
+                        <div>
+                          <h4 className="text-xl font-bold text-white">Secure Payment</h4>
+                          <p className="text-xs text-white/45 mt-1">Pay your deposit without leaving Black Diamond Braids.</p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl border border-white/10 bg-black/25 p-4 text-xs text-white/55">
+                        Stripe securely handles your card details. We never store payment card information on our servers.
+                      </div>
+
+                      {bookingError && (
+                        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium">
+                          {bookingError}
+                        </div>
+                      )}
+
+                      {isCheckoutPreview ? (
+                        <div className="rounded-2xl bg-white p-5 text-[#1f1f1f] shadow-xl">
+                          <div className="mb-5 flex items-start justify-between gap-4 border-b border-black/10 pb-4">
+                            <div>
+                              <p className="text-xs font-bold uppercase tracking-widest text-black/40">Preview Only</p>
+                              <h5 className="mt-1 text-lg font-bold text-black">Black Diamond Braids</h5>
+                              <p className="mt-1 text-sm text-black/55">{DEPOSIT_DISPLAY} deposit due today</p>
+                            </div>
+                            <div className="rounded-full bg-[#635bff]/10 px-3 py-1 text-xs font-bold text-[#635bff]">Stripe</div>
+                          </div>
+
+                          <div className="space-y-4">
+                            <div>
+                              <label className="mb-1.5 block text-sm font-semibold text-black/70">Email</label>
+                              <div className="rounded-lg border border-black/15 bg-black/[0.03] px-3 py-3 text-sm text-black/70">
+                                customer@example.com
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="mb-1.5 block text-sm font-semibold text-black/70">Card information</label>
+                              <div className="overflow-hidden rounded-lg border border-black/15">
+                                <div className="flex items-center justify-between border-b border-black/10 px-3 py-3 text-sm text-black/45">
+                                  <span>1234 1234 1234 1234</span>
+                                  <span className="font-bold text-black/35">VISA</span>
+                                </div>
+                                <div className="grid grid-cols-2">
+                                  <div className="border-r border-black/10 px-3 py-3 text-sm text-black/45">MM / YY</div>
+                                  <div className="px-3 py-3 text-sm text-black/45">CVC</div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="mb-1.5 block text-sm font-semibold text-black/70">Name on card</label>
+                              <div className="rounded-lg border border-black/15 px-3 py-3 text-sm text-black/45">Jane Doe</div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled
+                              className="w-full rounded-lg bg-[#635bff] px-4 py-3 text-sm font-bold text-white opacity-80"
+                            >
+                              Pay {DEPOSIT_DISPLAY}
+                            </button>
+
+                            <p className="text-center text-xs text-black/45">
+                              This is a local visual preview. The real embedded Stripe form appears here after a valid Checkout Session is created.
+                            </p>
+                          </div>
+                        </div>
+                      ) : stripePromise ? (
+                        <div className="rounded-2xl bg-white p-2 sm:p-4">
+                          <EmbeddedCheckoutProvider
+                            stripe={stripePromise}
+                            options={{
+                              clientSecret: checkoutClientSecret,
+                              onComplete: handleEmbeddedCheckoutComplete,
+                            }}
+                          >
+                            <EmbeddedCheckout />
+                          </EmbeddedCheckoutProvider>
+                        </div>
+                      ) : (
+                        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium">
+                          Stripe checkout is not configured. Please contact the studio.
+                        </div>
+                      )}
+
+                      {isCheckoutConfirming && (
+                        <div className="flex items-center justify-center gap-2 text-sm text-white/60">
+                          <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                          Confirming your booking...
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
