@@ -183,18 +183,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
-
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('stripePreview') !== '1') return;
-
-    setCheckoutClientSecret('preview');
-    setCheckoutSessionId('preview-session');
-    setBookingStep(4);
-    setIsBookingModalOpen(true);
-  }, []);
-
-  useEffect(() => {
     if (user) fetchMyBookings();
   }, [user]);
 
@@ -544,7 +532,6 @@ export default function App() {
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
   const selectedServiceIsConsultation = selectedService?.price === 0;
-  const isCheckoutPreview = checkoutClientSecret === 'preview';
   const bufferMinutes = Number(settings.buffer_minutes || 0);
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
@@ -1627,58 +1614,7 @@ export default function App() {
                         </div>
                       )}
 
-                      {isCheckoutPreview ? (
-                        <div className="rounded-2xl bg-white p-5 text-[#1f1f1f] shadow-xl">
-                          <div className="mb-5 flex items-start justify-between gap-4 border-b border-black/10 pb-4">
-                            <div>
-                              <p className="text-xs font-bold uppercase tracking-widest text-black/40">Preview Only</p>
-                              <h5 className="mt-1 text-lg font-bold text-black">Black Diamond Braids</h5>
-                              <p className="mt-1 text-sm text-black/55">{DEPOSIT_DISPLAY} deposit due today</p>
-                            </div>
-                            <div className="rounded-full bg-[#635bff]/10 px-3 py-1 text-xs font-bold text-[#635bff]">Stripe</div>
-                          </div>
-
-                          <div className="space-y-4">
-                            <div>
-                              <label className="mb-1.5 block text-sm font-semibold text-black/70">Email</label>
-                              <div className="rounded-lg border border-black/15 bg-black/[0.03] px-3 py-3 text-sm text-black/70">
-                                customer@example.com
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="mb-1.5 block text-sm font-semibold text-black/70">Card information</label>
-                              <div className="overflow-hidden rounded-lg border border-black/15">
-                                <div className="flex items-center justify-between border-b border-black/10 px-3 py-3 text-sm text-black/45">
-                                  <span>1234 1234 1234 1234</span>
-                                  <span className="font-bold text-black/35">VISA</span>
-                                </div>
-                                <div className="grid grid-cols-2">
-                                  <div className="border-r border-black/10 px-3 py-3 text-sm text-black/45">MM / YY</div>
-                                  <div className="px-3 py-3 text-sm text-black/45">CVC</div>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="mb-1.5 block text-sm font-semibold text-black/70">Name on card</label>
-                              <div className="rounded-lg border border-black/15 px-3 py-3 text-sm text-black/45">Jane Doe</div>
-                            </div>
-
-                            <button
-                              type="button"
-                              disabled
-                              className="w-full rounded-lg bg-[#635bff] px-4 py-3 text-sm font-bold text-white opacity-80"
-                            >
-                              Pay {DEPOSIT_DISPLAY}
-                            </button>
-
-                            <p className="text-center text-xs text-black/45">
-                              This is a local visual preview. The real embedded Stripe form appears here after a valid Checkout Session is created.
-                            </p>
-                          </div>
-                        </div>
-                      ) : stripePromise ? (
+                      {stripePromise ? (
                         <div className="rounded-2xl bg-white p-2 sm:p-4">
                           <EmbeddedCheckoutProvider
                             stripe={stripePromise}
