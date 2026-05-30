@@ -2832,7 +2832,6 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
       mode: "payment",
       ui_mode: "embedded",
       redirect_on_completion: "never",
-      return_url: `${APP_URL}/?session_id={CHECKOUT_SESSION_ID}`,
       customer_email: bookingEmail,
       customer_creation: "if_required",
       // ADDED: Expire checkout sessions after 30 minutes
