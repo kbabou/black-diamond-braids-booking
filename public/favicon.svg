@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff4dab"/><stop offset=".55" stop-color="#ff0090"/><stop offset="1" stop-color="#c1006e"/></linearGradient></defs>
+  <rect width="64" height="64" rx="15" fill="#0f0f0f"/>
+  <path d="M22,14 L42,14 L52,26 L32,52 L12,26 Z" fill="url(#g)"/>
+  <path d="M22,14 L26,26 L12,26 Z" fill="#fff" opacity="0.18"/>
+  <path d="M22,14 L42,14 L38,26 L26,26 Z" fill="#fff" opacity="0.10"/>
+  <path d="M42,14 L52,26 L38,26 Z" fill="#000" opacity="0.08"/>
+  <path d="M26,26 L38,26 L32,52 Z" fill="#000" opacity="0.10"/>
+  <path d="M12,26 L26,26 L32,52 Z" fill="#000" opacity="0.20"/>
+  <path d="M38,26 L52,26 L32,52 Z" fill="#000" opacity="0.26"/>
+  <path d="M12,26 L52,26" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M22,14 L26,26" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M42,14 L38,26" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M26,26 L32,52" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M38,26 L32,52" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M12,26 L32,52" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M52,26 L32,52" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.25"/>
+  <path d="M22,14 L42,14 L52,26 L32,52 L12,26 Z" fill="none" stroke="#ff8fc8" stroke-width="1" stroke-linejoin="round" opacity="0.7"/>
+  <g transform="translate(45,11)" opacity="0.95"><path d="M0,-4 L1,-1 L4,0 L1,1 L0,4 L-1,1 L-4,0 L-1,-1 Z" fill="#fff"/></g>
+</svg>
