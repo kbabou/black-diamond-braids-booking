@@ -1946,6 +1946,7 @@ app.get("/api/config", (req, res) => {
     depositBaseAmountCents: DEPOSIT_BASE_AMOUNT_CENTS,
     depositDisplay: DEPOSIT_DISPLAY,
     depositPolicyLabel: DEPOSIT_POLICY_LABEL,
+    e2eTestMode: E2E_TEST_MODE,
   });
 });
 
@@ -2577,7 +2578,7 @@ function insertPaymentTransaction({
 }
 
 app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, res) => {
-  const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor, intakeResponses } = req.body;
+  const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor, intakeResponses, depositPolicyAccepted } = req.body;
   const parsedServiceId = Number(serviceId);
   const safeCustomerName = sanitizeString(customerName, 120);
   const requestedEmail = sanitizeString(customerEmail, 254).toLowerCase();
@@ -2639,6 +2640,10 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
 
   const depositAmount = DEPOSIT_AMOUNT_CENTS;
   const bookingIsConsultationRequest = service.price === 0;
+
+  if (!bookingIsConsultationRequest && depositPolicyAccepted !== true) {
+    return res.status(400).json({ error: "Please agree to the non-refundable deposit policy before booking." });
+  }
 
   if (bookingIsConsultationRequest) {
     try {
@@ -2729,7 +2734,18 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           type: 'deposit',
           status: 'paid_non_refundable',
           amountCents: depositAmount,
-          metadata: { e2e: true },
+          metadata: { e2e: true, depositPolicyAccepted: true },
+        });
+        recordBookingEvent({
+          bookingId: inserted.id,
+          actorType: 'customer',
+          eventType: 'deposit_policy_acknowledged',
+          message: 'Customer agreed that the booking deposit is non-refundable before payment.',
+          metadata: {
+            depositPolicyAccepted: true,
+            depositPolicy: 'non_refundable_under_all_circumstances',
+            depositChargeAmount: depositAmount,
+          },
         });
         recordBookingEvent({
           bookingId: inserted.id,
@@ -2810,6 +2826,18 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
 
       db.prepare("INSERT INTO slot_holds (booking_date, duration, session_id, expires_at) VALUES (?, ?, ?, ?)")
         .run(date, effectiveDuration, attemptId, holdExpiresAt);
+
+      recordBookingEvent({
+        bookingAttemptId: attemptId,
+        actorType: 'customer',
+        eventType: 'deposit_policy_acknowledged',
+        message: 'Customer agreed that the booking deposit is non-refundable before payment.',
+        metadata: {
+          depositPolicyAccepted: true,
+          depositPolicy: 'non_refundable_under_all_circumstances',
+          depositChargeAmount: depositAmount,
+        },
+      });
     });
 
     createAttemptAndHold();
@@ -2852,6 +2880,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         depositBaseAmount: String(DEPOSIT_BASE_AMOUNT_CENTS),
         depositChargeAmount: String(depositAmount),
         depositPolicy: "non_refundable_under_all_circumstances",
+        depositPolicyAccepted: "true",
       },
     }, {
       idempotencyKey: `booking-attempt-${attemptId}`,

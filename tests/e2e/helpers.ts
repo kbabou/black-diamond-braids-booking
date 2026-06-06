@@ -68,6 +68,13 @@ export async function fillBookingDetails(
   await page.getByTestId('booking-phone').fill(details.phone);
 }
 
+export async function acceptDepositPolicyIfVisible(page: Page) {
+  const policyCheckbox = page.getByTestId('booking-deposit-policy');
+  if (await policyCheckbox.count()) {
+    await policyCheckbox.check();
+  }
+}
+
 export async function completeBookingFlow(
   page: Page,
   details: { serviceName: string; date: string; time: string; name: string; email: string; phone: string; hairLength?: 'Mid Back' | 'Waist Length' | 'Butt Length' },
@@ -84,6 +91,7 @@ export async function completeBookingFlow(
   await chooseTime(page, details.time);
   await page.getByTestId('booking-continue-date').click();
   await fillBookingDetails(page, details);
+  await acceptDepositPolicyIfVisible(page);
   await page.getByTestId('booking-submit').click();
   await expect(page.getByTestId('booking-success-modal')).toBeVisible();
 }

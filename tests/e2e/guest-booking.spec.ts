@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import {
+  acceptDepositPolicyIfVisible,
   chooseBookingDate,
   chooseTime,
   fillBookingDetails,
@@ -37,6 +38,8 @@ test('guest can book a standard paid service through the full booking modal', as
   await chooseTime(page, bookingDetails.time);
   await page.getByTestId('booking-continue-date').click();
   await fillBookingDetails(page, bookingDetails);
+  await expect(page.getByTestId('booking-submit')).toBeDisabled();
+  await acceptDepositPolicyIfVisible(page);
   await page.getByTestId('booking-submit').click();
 
   await expect(page.getByTestId('booking-success-modal')).toContainText('Booking Confirmed!');

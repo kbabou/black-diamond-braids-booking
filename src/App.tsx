@@ -109,6 +109,8 @@ export default function App() {
   const [checkoutClientSecret, setCheckoutClientSecret] = useState<string | null>(null);
   const [checkoutSessionId, setCheckoutSessionId] = useState<string | null>(null);
   const [isCheckoutConfirming, setIsCheckoutConfirming] = useState(false);
+  const [depositPolicyAccepted, setDepositPolicyAccepted] = useState(false);
+  const [isE2ETestMode, setIsE2ETestMode] = useState(false);
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false); // Privacy policy modal
@@ -177,6 +179,7 @@ export default function App() {
     fetch('/api/config').then(r => r.json()).then(cfg => {
       if (cfg.googleClientId) setGoogleClientId(cfg.googleClientId);
       if (cfg.stripePublishableKey) setStripePromise(loadStripe(cfg.stripePublishableKey));
+      setIsE2ETestMode(Boolean(cfg.e2eTestMode));
     }).catch(() => {});
     Promise.all([fetchUser(), fetchBookedSlots(), fetchServices(), fetchGallery(), fetchSettings()])
       .finally(() => setIsInitialLoading(false)); // ADDED: mark initial load complete
@@ -499,6 +502,7 @@ export default function App() {
     setCheckoutClientSecret(null);
     setCheckoutSessionId(null);
     setIsCheckoutConfirming(false);
+    setDepositPolicyAccepted(false);
   };
 
   // Auto-scroll to the length/color options when a service is selected
@@ -513,6 +517,7 @@ export default function App() {
   useEffect(() => {
     setSelectedLength(null);
     setIntakeResponses({});
+    setDepositPolicyAccepted(false);
   }, [selectedService?.id]);
 
   const HAIR_COLORS = [
@@ -599,7 +604,11 @@ export default function App() {
       setBookingError('Please describe your mix color.');
       return;
     }
-    if (!selectedServiceIsConsultation && !stripePromise) {
+    if (!selectedServiceIsConsultation && !depositPolicyAccepted) {
+      setBookingError('Please agree to the non-refundable deposit policy before booking.');
+      return;
+    }
+    if (!selectedServiceIsConsultation && !stripePromise && !isE2ETestMode) {
       setBookingError('Stripe checkout is not configured. Please contact the studio.');
       return;
     }
@@ -630,6 +639,7 @@ export default function App() {
             ? `Mix Color: ${mixColorDetails.trim()}`
             : selectedColor,
           intakeResponses,
+          depositPolicyAccepted,
         }),
       });
 
@@ -1556,6 +1566,20 @@ export default function App() {
                             )}
                           </p>
                         </div>
+                        {!selectedServiceIsConsultation && (
+                          <label className="flex items-start gap-3 p-3 rounded-2xl bg-black/40 border border-white/10 cursor-pointer hover:border-[#ff0090]/40 transition-colors">
+                            <input
+                              type="checkbox"
+                              checked={depositPolicyAccepted}
+                              onChange={(e) => setDepositPolicyAccepted(e.target.checked)}
+                              data-testid="booking-deposit-policy"
+                              className="mt-0.5 h-4 w-4 rounded border-white/20 bg-black accent-[#ff0090] shrink-0"
+                            />
+                            <span className="text-xs text-white/75 leading-relaxed">
+                              I have read and agree to the non-refundable deposit policy.
+                            </span>
+                          </label>
+                        )}
                       </div>
 
                       {/* ADDED: Inline booking error display */}
@@ -1567,7 +1591,7 @@ export default function App() {
 
                       <button
                         onClick={handleBooking}
-                        disabled={isBookingLoading || !customerName.trim() || !customerEmail.trim() || !customerPhone.trim()}
+                        disabled={isBookingLoading || !customerName.trim() || !customerEmail.trim() || !customerPhone.trim() || (!selectedServiceIsConsultation && !depositPolicyAccepted)}
                         data-testid="booking-submit"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                       >
@@ -1910,8 +1934,8 @@ export default function App() {
       {/* Footer */}
       <footer className="bg-black text-white py-20 border-t border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid md:grid-cols-4 gap-12 mb-16">
-            <div className="col-span-2">
+          <div className="grid gap-12 mb-16 md:grid-cols-2 lg:grid-cols-[minmax(0,1.7fr)_minmax(220px,1fr)_minmax(170px,0.8fr)]">
+            <div className="md:col-span-2 lg:col-span-1">
               <button 
                 onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
                 className="flex items-center gap-2 mb-6 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
@@ -1977,7 +2001,7 @@ export default function App() {
             <div>
               <h4 className="font-bold mb-6 text-[#ff0090]">Hours</h4>
               {/* Dynamic hours from admin settings */}
-              <ul className="space-y-2 text-sm text-white/60">
+              <ul className="space-y-2 text-sm text-white/60 max-w-[190px]">
                 {settings.business_hours ? (
                   ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((day, idx) => {
                     const cfg = settings.business_hours[idx];
@@ -1989,9 +2013,9 @@ export default function App() {
                       return m === 0 ? `${h12}${period}` : `${h12}:${String(m).padStart(2,'0')}${period}`;
                     };
                     return (
-                      <li key={day} className="flex justify-between gap-3">
+                      <li key={day} className="grid grid-cols-[2.75rem_1fr] items-center gap-3">
                         <span className={cn("font-medium", cfg.active ? "text-white/70" : "text-white/20")}>{day}</span>
-                        <span className={cfg.active ? "" : "italic text-white/20"}>
+                        <span className={cn("text-right whitespace-nowrap", cfg.active ? "" : "italic text-white/20")}>
                           {cfg.active ? `${fmt(cfg.start)} – ${fmt(cfg.end)}` : 'Closed'}
                         </span>
                       </li>
