@@ -255,6 +255,18 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
+  CREATE TABLE IF NOT EXISTS blocked_customers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_email TEXT,
+    customer_phone TEXT,
+    reason TEXT NOT NULL,
+    source_booking_id INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (source_booking_id) REFERENCES bookings (id)
+  );
+
   CREATE TABLE IF NOT EXISTS analytics_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_name TEXT NOT NULL,
@@ -315,6 +327,8 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_customer_email ON booking
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_booking_attempts_checkout ON booking_attempts(checkout_session_id)"); } catch (e) {}
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(status, scheduled_for)"); } catch (e) {}
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_payment_transactions_booking ON payment_transactions(booking_id)"); } catch (e) {}
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_blocked_customers_email ON blocked_customers(customer_email, active)"); } catch (e) {}
+try { db.exec("CREATE INDEX IF NOT EXISTS idx_blocked_customers_phone ON blocked_customers(customer_phone, active)"); } catch (e) {}
 
 // Seed services only if empty
 // UPDATED: Prices and services match the official price list (photos on file).
@@ -803,6 +817,79 @@ function isValidUrl(url: string): boolean {
 function isValidPhoneNumber(phone: string): boolean {
   const digits = phone.replace(/[^\d]/g, '');
   return digits.length >= 10 && digits.length <= 15;
+}
+
+function normalizeCustomerEmail(email: string | null | undefined): string {
+  return sanitizeString(String(email || ''), 254).toLowerCase();
+}
+
+function normalizeCustomerPhone(phone: string | null | undefined): string {
+  return sanitizeString(String(phone || ''), 25).replace(/[^\d]/g, '');
+}
+
+function getActiveCustomerBlock(email: string, phone?: string | null) {
+  const normalizedEmail = normalizeCustomerEmail(email);
+  const normalizedPhone = normalizeCustomerPhone(phone);
+  if (!normalizedEmail && !normalizedPhone) return null;
+
+  return db.prepare(`
+    SELECT *
+    FROM blocked_customers
+    WHERE active = 1
+    AND (
+      (? != '' AND customer_email = ?)
+      OR (? != '' AND customer_phone = ?)
+    )
+    ORDER BY updated_at DESC, created_at DESC
+    LIMIT 1
+  `).get(normalizedEmail, normalizedEmail, normalizedPhone, normalizedPhone) as any;
+}
+
+function blockCustomerForNoShow(booking: any) {
+  const normalizedEmail = normalizeCustomerEmail(booking.customer_email);
+  const normalizedPhone = normalizeCustomerPhone(booking.customer_phone);
+  if (!normalizedEmail && !normalizedPhone) return;
+
+  const existing = getActiveCustomerBlock(normalizedEmail, normalizedPhone);
+  const reason = 'No-show appointment';
+
+  if (existing) {
+    db.prepare(`
+      UPDATE blocked_customers
+      SET customer_email = COALESCE(customer_email, ?),
+          customer_phone = COALESCE(customer_phone, ?),
+          reason = ?,
+          source_booking_id = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(normalizedEmail || null, normalizedPhone || null, reason, booking.id, existing.id);
+  } else {
+    db.prepare(`
+      INSERT INTO blocked_customers (customer_email, customer_phone, reason, source_booking_id)
+      VALUES (?, ?, ?, ?)
+    `).run(normalizedEmail || null, normalizedPhone || null, reason, booking.id);
+  }
+
+  recordBookingEvent({
+    bookingId: booking.id,
+    actorType: 'admin',
+    eventType: 'customer_booking_blocked',
+    message: 'Customer blocked from future online booking after no-show.',
+    metadata: {
+      customerEmail: normalizedEmail || null,
+      customerPhone: normalizedPhone || null,
+    },
+  });
+}
+
+function deactivateNoShowBlockForBooking(bookingId: number | string) {
+  db.prepare(`
+    UPDATE blocked_customers
+    SET active = 0,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE source_booking_id = ?
+    AND active = 1
+  `).run(bookingId);
 }
 
 function getOptionalAuthenticatedUser(req: any, res?: any) {
@@ -1405,6 +1492,7 @@ function resetE2ETestData() {
     "booking_attempts",
     "waitlist_entries",
     "client_notes",
+    "blocked_customers",
     "analytics_events",
     "bookings",
     "slot_holds",
@@ -2313,6 +2401,11 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
       message: `Status changed from ${oldStatus} to ${status}.`,
       metadata: { oldStatus, newStatus: status, oldBookingType: booking.booking_type, newBookingType: nextBookingType },
     });
+    if (status === 'no_show' && oldStatus !== 'no_show') {
+      blockCustomerForNoShow(booking);
+    } else if (oldStatus === 'no_show' && status !== 'no_show') {
+      deactivateNoShowBlockForBooking(booking.id);
+    }
     if (nextBookingType === 'appointment' && status === 'confirmed' && booking.booking_type === 'request') {
       scheduleReminderJobs(booking.id, booking);
     }
@@ -2590,6 +2683,11 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
   if (!safeCustomerName || safeCustomerName.length < 2) return res.status(400).json({ error: "Valid name required (at least 2 characters)" });
   if (!requestedEmail || !isValidEmail(requestedEmail)) return res.status(400).json({ error: "Valid email required" });
   if (!safeCustomerPhone || !isValidPhoneNumber(safeCustomerPhone)) return res.status(400).json({ error: "Valid phone number required" });
+  if (getActiveCustomerBlock(requestedEmail, safeCustomerPhone)) {
+    return res.status(403).json({
+      error: "Online booking is unavailable for this customer. Please contact the studio directly.",
+    });
+  }
   if (!date) return res.status(400).json({ error: "Date is required" });
 
   // ADDED: Validate date is in the future

@@ -181,3 +181,45 @@ test('admin sees custom consultation requests as pending', async ({ page }) => {
   await expect(pendingBooking).toContainText('Custom / Other Style');
   await expect(pendingBooking.getByTestId('admin-booking-status')).toHaveValue('pending');
 });
+
+test('admin no-show blocks the customer from future online booking', async ({ page, request }) => {
+  const customerEmail = 'blocked-no-show@example.com';
+  const customerPhone = '4045550198';
+  const bookingDate = await getNextBookableDate(page);
+
+  await loginAs(page, 'customer', { email: customerEmail, name: 'Blocked No Show' });
+  await completeBookingFlow(page, {
+    serviceName: '2 Stitch Cornrows',
+    date: bookingDate,
+    time: '09:00 AM',
+    name: 'Blocked No Show',
+    email: customerEmail,
+    phone: customerPhone,
+  });
+
+  await loginAs(page, 'admin', { email: 'admin@example.com', name: 'Salon Admin' });
+  await openAdminPanel(page);
+  const adminBooking = page.getByTestId('admin-booking-card').filter({ hasText: customerEmail });
+  await adminBooking.getByTestId('admin-booking-status').selectOption('no_show');
+  await expect(adminBooking.getByTestId('admin-booking-status')).toHaveValue('no_show');
+
+  const servicesResponse = await request.get('/api/services');
+  expect(servicesResponse.ok()).toBeTruthy();
+  const services = await servicesResponse.json();
+  const service = services.find((item: any) => item.name === '2 Stitch Cornrows');
+  expect(service).toBeTruthy();
+
+  const blockedResponse = await request.post('/api/create-checkout-session', {
+    data: {
+      serviceId: service.id,
+      customerName: 'Blocked No Show',
+      customerEmail,
+      customerPhone,
+      date: new Date(`${bookingDate}T11:00:00`).toISOString(),
+      depositPolicyAccepted: true,
+    },
+  });
+  expect(blockedResponse.status()).toBe(403);
+  const blockedBody = await blockedResponse.json();
+  expect(blockedBody.error).toContain('Online booking is unavailable');
+});
