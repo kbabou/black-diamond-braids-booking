@@ -15,6 +15,7 @@ import crypto from "crypto";
 import http from "http";
 import { Server } from "socket.io";
 import {
+  BALANCE_PAYMENT_METHODS,
   DEPOSIT_BASE_AMOUNT_CENTS,
   DEPOSIT_AMOUNT_CENTS,
   DEPOSIT_DISPLAY,
@@ -1082,7 +1083,7 @@ async function sendConfirmationEmail(booking: {
       ${booking.isTBD ? `
         <p style="color: #666; font-style: italic;">📝 Since you selected a custom style, we will reach out to you soon to discuss the details, final price, and appointment confirmation.</p>
       ` : `
-        <p>✅ Your <strong>${DEPOSIT_POLICY_LABEL}</strong> has been received. Your card was charged <strong>${DEPOSIT_DISPLAY}</strong>, and this deposit is <strong>non-refundable under all circumstances</strong>. The remaining balance is due at the time of your appointment.</p>
+        <p>✅ Your <strong>${DEPOSIT_POLICY_LABEL}</strong> has been received. Your card was charged <strong>${DEPOSIT_DISPLAY}</strong>, and this deposit is <strong>non-refundable under all circumstances</strong>. The remaining balance is due at your appointment and may be paid by <strong>${BALANCE_PAYMENT_METHODS}</strong>.</p>
       `}
 
       ${manageUrl ? `
@@ -1096,6 +1097,7 @@ async function sendConfirmationEmail(booking: {
         <ul style="margin: 0; padding-left: 20px; color: #555; line-height: 1.8;">
           <li><strong>Grace period:</strong> There is a <strong>20-minute grace period</strong> for late arrivals. After 20 minutes, your appointment may be cancelled and your deposit will be forfeited.</li>
           <li><strong>Deposit policy:</strong> Your ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is <strong>non-refundable</strong> under all circumstances.</li>
+          <li><strong>Remaining balance:</strong> Due at your appointment by <strong>${BALANCE_PAYMENT_METHODS}</strong>.</li>
         </ul>
       </div>
 
@@ -1317,6 +1319,7 @@ function getReminderHtml(booking: any, reminderLabel: string) {
       <div style="background: #fafafa; padding: 16px; border-radius: 10px; border-left: 4px solid #ff0090;">
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is non-refundable under all circumstances.</p>
+        <p style="margin: 6px 0;"><strong>Remaining balance:</strong> Due at the appointment by ${BALANCE_PAYMENT_METHODS}.</p>
       </div>
       <p>Please arrive on time and ready for your appointment.</p>
       <p>Questions? Call or text <strong>(555) 010-0000</strong>.</p>

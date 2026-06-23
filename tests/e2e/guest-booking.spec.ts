@@ -44,4 +44,5 @@ test('guest can book a standard paid service through the full booking modal', as
 
   await expect(page.getByTestId('booking-success-modal')).toContainText('Booking Confirmed!');
   await expect(page.getByTestId('booking-success-modal')).toContainText('deposit was received');
+  await expect(page.getByTestId('booking-success-modal')).toContainText('Zelle, cash, or Cash App');
 });

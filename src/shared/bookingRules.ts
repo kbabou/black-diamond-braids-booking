@@ -4,6 +4,7 @@ export const DEPOSIT_PROCESSING_FEE_CENTS = 120;
 export const DEPOSIT_AMOUNT_CENTS = DEPOSIT_BASE_AMOUNT_CENTS + DEPOSIT_PROCESSING_FEE_CENTS;
 export const DEPOSIT_DISPLAY = '$31.20';
 export const DEPOSIT_POLICY_LABEL = '$30 booking deposit + $1.20 card processing fee';
+export const BALANCE_PAYMENT_METHODS = 'Zelle, cash, or Cash App';
 
 export const HAIR_LENGTH_OPTIONS = ['Mid Back', 'Waist Length', 'Butt Length'] as const;
 

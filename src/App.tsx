@@ -33,6 +33,7 @@ import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
 import {
+  BALANCE_PAYMENT_METHODS,
   DEPOSIT_DISPLAY,
   DEPOSIT_POLICY_LABEL,
   HAIR_LENGTH_OPTIONS,
@@ -1024,7 +1025,7 @@ export default function App() {
               className="text-center lg:text-left"
             >
               <span className="inline-block px-4 py-1.5 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-6">
-                Black-Owned & Women-Owned
+                Private Home-Based Braider
               </span>
               <h1 className="text-5xl sm:text-6xl lg:text-8xl font-serif font-medium leading-[1] sm:leading-[0.9] tracking-tighter mb-8">
                 Black Diamond <br />
@@ -1197,7 +1198,7 @@ export default function App() {
                   </div>
                   {/* UPDATED: $30 flat deposit + non-refundable notice */}
                   <div className="text-xs text-white/40 leading-relaxed space-y-1">
-                    <p>A <strong className="text-white">{DEPOSIT_DISPLAY}</strong> charge is required to secure paid bookings: {DEPOSIT_POLICY_LABEL}. The remaining balance is due at service.</p>
+                    <p>A <strong className="text-white">{DEPOSIT_DISPLAY}</strong> charge is required to secure paid bookings: {DEPOSIT_POLICY_LABEL}. The remaining balance is due at your appointment and may be paid by {BALANCE_PAYMENT_METHODS}.</p>
                     <p className="text-amber-400/60 font-semibold">Deposits are non-refundable under all circumstances.</p>
                   </div>
                 </div>
@@ -1539,7 +1540,7 @@ export default function App() {
                                 <span className="text-sm font-bold">Deposit Due Now</span>
                                 <span className="font-bold text-lg">{DEPOSIT_DISPLAY}</span>
                               </div>
-                              <p className="text-[10px] text-white/30 mt-1">{DEPOSIT_POLICY_LABEL}. Remaining balance due at appointment.</p>
+                              <p className="text-[10px] text-white/30 mt-1">{DEPOSIT_POLICY_LABEL}. Balance due at appointment via {BALANCE_PAYMENT_METHODS}.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
@@ -1561,7 +1562,7 @@ export default function App() {
                                 <span className="font-bold text-amber-400">Deposit Policy:</span> The {DEPOSIT_POLICY_LABEL} ({DEPOSIT_DISPLAY} charged today) is{' '}
                                 <span className="font-bold">non-refundable under all circumstances</span>. By proceeding, you acknowledge and agree
                                 to this policy. Please ensure your selected date and time are correct before booking.
-                                The remaining balance is due at the time of your appointment.
+                                The remaining balance is due at your appointment and may be paid by {BALANCE_PAYMENT_METHODS}.
                               </>
                             )}
                           </p>
@@ -2468,7 +2469,7 @@ export default function App() {
                   {manageBooking.hair_length && <p><span className="text-white font-bold">Length:</span> {manageBooking.hair_length}</p>}
                   {manageBooking.hair_color && <p><span className="text-white font-bold">Color:</span> {manageBooking.hair_color}</p>}
                   <p><span className="text-white font-bold">Deposit:</span> {manageBooking.deposit_policy}</p>
-                  {manageBooking.balance_due_cents > 0 && <p><span className="text-white font-bold">Estimated balance:</span> {formatPrice(manageBooking.balance_due_cents)} due at appointment</p>}
+                  {manageBooking.balance_due_cents > 0 && <p><span className="text-white font-bold">Estimated balance:</span> {formatPrice(manageBooking.balance_due_cents)} due at appointment via {BALANCE_PAYMENT_METHODS}</p>}
                 </div>
                 {manageBooking.prep_instructions_snapshot && (
                   <div className="rounded-2xl bg-amber-500/5 border border-amber-500/20 p-4 text-sm text-white/70">
@@ -2608,12 +2609,13 @@ export default function App() {
               <p className="text-white/60 mb-8 leading-relaxed">
                 {successMode === 'requested'
                   ? "We've received your consultation request and will contact you shortly to confirm the final details."
-                  : `Your deposit was received: ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today). Your appointment is confirmed, and deposits are non-refundable under all circumstances.`}
+                  : `Your deposit was received: ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today). Your appointment is confirmed, deposits are non-refundable, and the remaining balance may be paid by ${BALANCE_PAYMENT_METHODS}.`}
               </p>
               {successBooking && (
                 <div className="mb-6 rounded-2xl bg-black/30 border border-white/10 p-4 text-left text-sm text-white/70 space-y-2">
                   <p><span className="text-white font-bold">Service:</span> {successBooking.serviceName}</p>
                   <p><span className="text-white font-bold">Time:</span> {new Date(successBooking.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
+                  <p><span className="text-white font-bold">Remaining balance:</span> Due at appointment via {BALANCE_PAYMENT_METHODS}.</p>
                   <p><span className="text-white font-bold">Arrival:</span> Please arrive on time and ready for your appointment.</p>
                 </div>
               )}
