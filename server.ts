@@ -14,6 +14,7 @@ import { OAuth2Client } from "google-auth-library";
 import crypto from "crypto";
 import http from "http";
 import { Server } from "socket.io";
+import helmet from "helmet";
 import {
   BALANCE_PAYMENT_METHODS,
   DEPOSIT_BASE_AMOUNT_CENTS,
@@ -677,6 +678,7 @@ try {
 }
 
 const app = express();
+app.disable("x-powered-by");
 
 // ADDED: Stripe webhook needs raw body BEFORE express.json() parses it
 // We conditionally parse: raw for webhooks, JSON for everything else
@@ -684,7 +686,13 @@ app.use((req, res, next) => {
   if (req.path === '/api/stripe-webhook') {
     express.raw({ type: 'application/json' })(req, res, next);
   } else {
-    express.json({ limit: '1mb' })(req, res, next);
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginEmbedderPolicy: false,
+    })(req, res, (helmetErr) => {
+      if (helmetErr) return next(helmetErr);
+      express.json({ limit: '1mb' })(req, res, next);
+    });
   }
 });
 
@@ -2067,7 +2075,7 @@ app.get("/api/settings", (req, res) => {
 app.get("/api/booked-slots", (req, res) => {
   cleanExpiredHolds();
   const bookings = db.prepare(`
-    SELECT id, booking_date, duration, status, booking_type
+    SELECT booking_date, duration
     FROM bookings
     WHERE status NOT IN ('cancelled', 'completed', 'declined', 'no_show')
     AND COALESCE(booking_type, 'appointment') = 'appointment'
