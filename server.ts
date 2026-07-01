@@ -688,6 +688,7 @@ app.use((req, res, next) => {
   } else {
     helmet({
       contentSecurityPolicy: false,
+      crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
       crossOriginEmbedderPolicy: false,
     })(req, res, (helmetErr) => {
       if (helmetErr) return next(helmetErr);
