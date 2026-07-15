@@ -550,6 +550,12 @@ function seedServiceOperationsData() {
     SET prep_instructions = ?
     WHERE name = 'Passion Twist'
   `).run("Hair is not included for Passion Twists. Please bring 9 packs of Bohemian hair by Freetress.");
+  db.prepare("UPDATE services SET hair_included = 0 WHERE name IN ('Crochet')").run();
+  db.prepare(`
+    UPDATE services
+    SET prep_instructions = ?
+    WHERE name = 'Crochet'
+  `).run("Hair is not included for Crochet. Please bring your preferred crochet hair.");
   db.prepare(`
     UPDATE services
     SET prep_instructions = ?
