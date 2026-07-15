@@ -336,6 +336,14 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_blocked_customers_phone ON blocked
 // UPDATED: Prices and services match the official price list (photos on file).
 // w = waist length, b = bud (butt) length — prices increase by length.
 // To reset services: delete salon.db locally, or run DELETE FROM services; in production console.
+const CROCHET_SERVICE = {
+  name: "Crochet",
+  description: "Crochet style. Hair is not included - please bring your preferred crochet hair.",
+  price: 12000,
+  duration: 120,
+  category: "Braids",
+} as const;
+
 const serviceCount = db.prepare("SELECT COUNT(*) as count FROM services").get() as any;
 if (serviceCount.count === 0) {
   const insert = db.prepare("INSERT INTO services (name, description, price, duration, category) VALUES (?, ?, ?, ?, ?)");
@@ -468,6 +476,13 @@ if (serviceCount.count === 0) {
     20000, 300, "Braids"
   );
   insert.run(
+    CROCHET_SERVICE.name,
+    CROCHET_SERVICE.description,
+    CROCHET_SERVICE.price,
+    CROCHET_SERVICE.duration,
+    CROCHET_SERVICE.category
+  );
+  insert.run(
     "Miracle Knots",
     "Miracle knots are a viral, DIY-friendly hair braiding technique used to create boho braids.",
     20000, 300, "Braids"
@@ -538,6 +553,17 @@ try {
 } catch (e) {}
 
 function seedServiceOperationsData() {
+  const crochetExists = db.prepare("SELECT 1 FROM services WHERE name = ? LIMIT 1").get(CROCHET_SERVICE.name);
+  if (!crochetExists) {
+    db.prepare("INSERT INTO services (name, description, price, duration, category) VALUES (?, ?, ?, ?, ?)").run(
+      CROCHET_SERVICE.name,
+      CROCHET_SERVICE.description,
+      CROCHET_SERVICE.price,
+      CROCHET_SERVICE.duration,
+      CROCHET_SERVICE.category
+    );
+  }
+
   const services = db.prepare("SELECT id, name, category, price, duration FROM services").all() as any[];
   const servicesByName = new Map(services.map((service) => [String(service.name), service]));
 
