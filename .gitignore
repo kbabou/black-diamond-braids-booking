@@ -12,9 +12,14 @@ dist/
 
 # Database files (contains customer PII - names, emails, phone numbers)
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 salon.db
+
+# Test artifacts
+test-results/
 
 # Fly.io
 .fly/

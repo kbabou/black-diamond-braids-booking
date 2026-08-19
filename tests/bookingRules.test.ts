@@ -4,9 +4,14 @@ import assert from 'node:assert/strict';
 import {
   DEPOSIT_BASE_AMOUNT_CENTS,
   DEPOSIT_AMOUNT_CENTS,
+  BOHO_ADDON_PRICE_CENTS,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
   getHairLengthExtraPriceCents,
+  getBohoExtraPriceCents,
+  serviceSupportsBohoOption,
+  calculateBalanceDueCents,
+  formatCurrencyCents,
   isServicePriceCompatibleWithDeposit,
   normalizeBusinessHours,
   normalizeHairLengthSelection,
@@ -72,6 +77,56 @@ test('effective price reflects the selected hair length surcharge', () => {
   assert.equal(getEffectivePriceCents(service, 'Mid Back'), 22000);
   assert.equal(getEffectivePriceCents(service, 'Waist Length'), 25000);
   assert.equal(getEffectivePriceCents(service, 'Butt Length'), 28000);
+});
+
+test('boho option rules apply to Small/Medium Knotless Braids for $20 extra', () => {
+  const smallMedKnotless = {
+    name: 'Small/Medium Knotless Braids',
+    category: 'Knotless',
+    duration: 330,
+    price: 22000,
+    description: 'Small/Medium knotless braids — a fuller, detailed look. Starting at $220 | Waist (w): $250 | Bud (b): $280.',
+  };
+  const mediumKnotless = {
+    name: 'Medium Knotless Braids',
+    category: 'Knotless',
+    duration: 300,
+    price: 20000,
+  };
+
+  assert.equal(serviceSupportsBohoOption(smallMedKnotless), true);
+  assert.equal(serviceSupportsBohoOption(mediumKnotless), false);
+
+  assert.equal(getBohoExtraPriceCents(smallMedKnotless, true), BOHO_ADDON_PRICE_CENTS);
+  assert.equal(getBohoExtraPriceCents(smallMedKnotless, false), 0);
+  assert.equal(getBohoExtraPriceCents(mediumKnotless, true), 0);
+
+  // Without Boho:
+  assert.equal(getEffectivePriceCents(smallMedKnotless, 'Mid Back', false), 22000);
+  assert.equal(getEffectivePriceCents(smallMedKnotless, 'Waist Length', false), 25000);
+  assert.equal(getEffectivePriceCents(smallMedKnotless, 'Butt Length', false), 28000);
+
+  // With Boho ($20 = 2000 cents extra):
+  assert.equal(getEffectivePriceCents(smallMedKnotless, 'Mid Back', true), 24000);
+  assert.equal(getEffectivePriceCents(smallMedKnotless, 'Waist Length', true), 27000);
+  assert.equal(getEffectivePriceCents(smallMedKnotless, 'Butt Length', true), 30000);
+});
+
+test('balance due calculation computes correct remaining balance after deposit', () => {
+  // $220 service: deposit base $30 -> remaining balance $190
+  assert.equal(calculateBalanceDueCents(22000), 19000);
+  assert.equal(formatCurrencyCents(calculateBalanceDueCents(22000)), '$190.00');
+
+  // $270 service (Waist + Boho): deposit base $30 -> remaining balance $240
+  assert.equal(calculateBalanceDueCents(27000), 24000);
+  assert.equal(formatCurrencyCents(calculateBalanceDueCents(27000)), '$240.00');
+
+  // $300 service (Butt + Boho): deposit base $30 -> remaining balance $270
+  assert.equal(calculateBalanceDueCents(30000), 27000);
+  assert.equal(formatCurrencyCents(calculateBalanceDueCents(30000)), '$270.00');
+
+  // Consultation (0 cents)
+  assert.equal(calculateBalanceDueCents(0), 0);
 });
 
 test('paid services must be at least the configured deposit amount', () => {

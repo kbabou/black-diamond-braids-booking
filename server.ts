@@ -17,16 +17,21 @@ import { Server } from "socket.io";
 import helmet from "helmet";
 import {
   BALANCE_PAYMENT_METHODS,
+  BOHO_ADDON_PRICE_CENTS,
   DEPOSIT_BASE_AMOUNT_CENTS,
   DEPOSIT_AMOUNT_CENTS,
   DEPOSIT_DISPLAY,
   DEPOSIT_POLICY_LABEL,
+  calculateBalanceDueCents,
+  formatCurrencyCents,
+  getBohoExtraPriceCents,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
   isServicePriceCompatibleWithDeposit,
   normalizeBusinessHours,
   normalizeHairLengthSelection,
   SALON_TIMEZONE,
+  serviceSupportsBohoOption,
   serviceSupportsHairLength,
 } from "./src/shared/bookingRules";
 
@@ -303,6 +308,8 @@ try { db.exec("ALTER TABLE bookings ADD COLUMN cancelled_at TEXT"); } catch (e) 
 try { db.exec("ALTER TABLE bookings ADD COLUMN cancel_reason TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN rescheduled_from_booking_id INTEGER"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN updated_at TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN has_boho INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
+try { db.exec("ALTER TABLE booking_attempts ADD COLUMN has_boho INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
 
 try { db.exec("ALTER TABLE services ADD COLUMN requires_quote INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
 try { db.exec("ALTER TABLE services ADD COLUMN hair_included INTEGER NOT NULL DEFAULT 1"); } catch (e) {}
@@ -701,6 +708,17 @@ function seedServiceOperationsData() {
   if (passionTwist) {
     insertQuestionIfMissing.run(passionTwist.id, null, "bring_hair_confirm", "Confirm you will bring 9 packs of Bohemian hair by Freetress.", "checkbox", 1, 5, passionTwist.id, null, "bring_hair_confirm");
   }
+
+  const smallMedKnotless = servicesByName.get("Small/Medium Knotless Braids");
+  if (smallMedKnotless) {
+    const bohoOptionExists = db.prepare("SELECT 1 FROM service_options WHERE service_id = ? AND name = ?").get(smallMedKnotless.id, "Add Boho");
+    if (!bohoOptionExists) {
+      db.prepare(`
+        INSERT INTO service_options (service_id, name, description, price_delta, duration_delta, option_type, required, sort_order, active)
+        VALUES (?, ?, ?, ?, ?, 'addon', 0, 0, 1)
+      `).run(smallMedKnotless.id, "Add Boho", "Add curly boho ends to your braids (+ $20)", 2000, 0);
+    }
+  }
 }
 
 try {
@@ -1078,6 +1096,9 @@ async function sendConfirmationEmail(booking: {
   hairLength?: string;
   hairColor?: string;
   manageToken?: string;
+  balanceDueCents?: number;
+  servicePriceCents?: number;
+  hasBoho?: boolean;
 }) {
   console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
   if (!gmailTransporter && !resend) {
@@ -1100,6 +1121,16 @@ async function sendConfirmationEmail(booking: {
   });
   const manageUrl = booking.manageToken ? `${APP_URL}/manage?token=${encodeURIComponent(booking.manageToken)}` : null;
 
+  const balanceCents = typeof booking.balanceDueCents === 'number'
+    ? booking.balanceDueCents
+    : (typeof booking.servicePriceCents === 'number' && booking.servicePriceCents > 0
+        ? Math.max(0, booking.servicePriceCents - DEPOSIT_BASE_AMOUNT_CENTS)
+        : null);
+  const formattedBalance = balanceCents !== null ? formatCurrencyCents(balanceCents) : null;
+  const formattedTotal = typeof booking.servicePriceCents === 'number' && booking.servicePriceCents > 0
+    ? formatCurrencyCents(booking.servicePriceCents)
+    : null;
+
   // ── CUSTOMER EMAIL ────────────────────────────────────────
   const customerHtml = `
     <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px;">
@@ -1116,15 +1147,26 @@ async function sendConfirmationEmail(booking: {
         <p style="margin: 6px 0;"><strong>📅 Date & Time:</strong> ${formattedDate} (ET)</p>
         ${safeLength ? `<p style="margin: 6px 0;"><strong>📏 Hair Length:</strong> ${safeLength}</p>` : ''}
         ${safeColor ? `<p style="margin: 6px 0;"><strong>🎨 Hair Color:</strong> ${safeColor}</p>` : ''}
+        ${booking.hasBoho ? `<p style="margin: 6px 0;"><strong>✨ Add-on:</strong> Boho Curls (+$20.00)</p>` : ''}
         <p style="margin: 6px 0;"><strong>📍 Location:</strong> 123 Example St, Marietta, GA 30067<br/>
           <span style="font-size: 12px; color: #888;">(Private home-based studio — full arrival instructions below)</span>
         </p>
+        ${!booking.isTBD && formattedBalance !== null ? `
+          <hr style="border: 0; border-top: 1px solid #e5e5e5; margin: 12px 0;" />
+          ${formattedTotal ? `<p style="margin: 6px 0; color: #444;"><strong>💰 Total Service Price:</strong> ${formattedTotal}</p>` : ''}
+          <p style="margin: 6px 0; color: #444;"><strong>💳 Deposit Paid:</strong> ${DEPOSIT_DISPLAY} (${DEPOSIT_POLICY_LABEL})</p>
+          <p style="margin: 8px 0 2px 0; font-size: 16px; color: #111;">
+            <strong>💵 Remaining Balance Due at Appointment:</strong> 
+            <span style="color: #ff0090; font-weight: bold; font-size: 18px;">${formattedBalance}</span>
+          </p>
+          <p style="margin: 2px 0 0 0; font-size: 12px; color: #777;">Payable at your service via <strong>${BALANCE_PAYMENT_METHODS}</strong></p>
+        ` : ''}
       </div>
 
       ${booking.isTBD ? `
         <p style="color: #666; font-style: italic;">📝 Since you selected a custom style, we will reach out to you soon to discuss the details, final price, and appointment confirmation.</p>
       ` : `
-        <p>✅ Your <strong>${DEPOSIT_POLICY_LABEL}</strong> has been received. Your card was charged <strong>${DEPOSIT_DISPLAY}</strong>, and this deposit is <strong>non-refundable under all circumstances</strong>. The remaining balance is due at your appointment and may be paid by <strong>${BALANCE_PAYMENT_METHODS}</strong>.</p>
+        <p>✅ Your <strong>${DEPOSIT_POLICY_LABEL}</strong> has been received. Your card was charged <strong>${DEPOSIT_DISPLAY}</strong>, and this deposit is <strong>non-refundable under all circumstances</strong>.${formattedBalance ? ` Your remaining balance of <strong style="color: #ff0090; font-size: 15px;">${formattedBalance}</strong> is due at your appointment and may be paid by <strong>${BALANCE_PAYMENT_METHODS}</strong>.` : ` The remaining balance is due at your appointment and may be paid by <strong>${BALANCE_PAYMENT_METHODS}</strong>.`}</p>
       `}
 
       ${manageUrl ? `
@@ -1138,7 +1180,7 @@ async function sendConfirmationEmail(booking: {
         <ul style="margin: 0; padding-left: 20px; color: #555; line-height: 1.8;">
           <li><strong>Grace period:</strong> There is a <strong>20-minute grace period</strong> for late arrivals. After 20 minutes, your appointment may be cancelled and your deposit will be forfeited.</li>
           <li><strong>Deposit policy:</strong> Your ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is <strong>non-refundable</strong> under all circumstances.</li>
-          <li><strong>Remaining balance:</strong> Due at your appointment by <strong>${BALANCE_PAYMENT_METHODS}</strong>.</li>
+          <li><strong>Remaining balance:</strong> ${formattedBalance ? `<strong style="color: #111;">${formattedBalance}</strong> due at your appointment by <strong>${BALANCE_PAYMENT_METHODS}</strong>.` : `Due at your appointment by <strong>${BALANCE_PAYMENT_METHODS}</strong>.`}</li>
         </ul>
       </div>
 
@@ -1163,7 +1205,10 @@ async function sendConfirmationEmail(booking: {
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
         ${safeLength ? `<p style="margin: 6px 0;"><strong>Hair Length:</strong> ${safeLength}</p>` : ''}
         ${safeColor ? `<p style="margin: 6px 0;"><strong>Hair Color:</strong> ${safeColor}</p>` : ''}
+        ${booking.hasBoho ? `<p style="margin: 6px 0;"><strong>✨ Add-on:</strong> Boho Curls (+$20.00)</p>` : ''}
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${booking.isTBD ? 'No deposit collected yet (consultation request)' : `${DEPOSIT_DISPLAY} received - non-refundable`}</p>
+        ${!booking.isTBD && formattedTotal ? `<p style="margin: 6px 0;"><strong>Total Service Price:</strong> ${formattedTotal}</p>` : ''}
+        ${!booking.isTBD && formattedBalance ? `<p style="margin: 6px 0;"><strong>Remaining Balance to Collect:</strong> <strong style="color: #ff0090;">${formattedBalance}</strong> (via ${BALANCE_PAYMENT_METHODS})</p>` : ''}
       </div>
       <p style="font-size: 12px; color: #999;">This is an automated notification from your Black Diamond Braids booking system.</p>
     </div>
@@ -1353,6 +1398,13 @@ function getReminderHtml(booking: any, reminderLabel: string) {
     hour: 'numeric', minute: '2-digit', hour12: true, timeZone: SALON_TIMEZONE
   });
 
+  const balanceCents = typeof booking.balance_due_cents === 'number'
+    ? booking.balance_due_cents
+    : (typeof booking.balanceDueCents === 'number' ? booking.balanceDueCents : null);
+  const balanceDisplay = balanceCents !== null && balanceCents > 0
+    ? `<strong>${formatCurrencyCents(balanceCents)}</strong> due at the appointment by ${BALANCE_PAYMENT_METHODS}`
+    : `Due at the appointment by ${BALANCE_PAYMENT_METHODS}`;
+
   return `
     <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px;">
       <h2 style="color: #ff0090; margin-top: 0;">Appointment Reminder</h2>
@@ -1360,7 +1412,7 @@ function getReminderHtml(booking: any, reminderLabel: string) {
       <div style="background: #fafafa; padding: 16px; border-radius: 10px; border-left: 4px solid #ff0090;">
         <p style="margin: 6px 0;"><strong>Date & Time:</strong> ${formattedDate} (ET)</p>
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is non-refundable under all circumstances.</p>
-        <p style="margin: 6px 0;"><strong>Remaining balance:</strong> Due at the appointment by ${BALANCE_PAYMENT_METHODS}.</p>
+        <p style="margin: 6px 0;"><strong>Remaining balance:</strong> ${balanceDisplay}.</p>
       </div>
       <p>Please arrive on time and ready for your appointment.</p>
       <p>Questions? Call or text <strong>(555) 010-0000</strong>.</p>
@@ -2526,6 +2578,7 @@ function insertBookingRecord({
   balanceDueCents = 0,
   hairLength,
   hairColor,
+  hasBoho,
   intakeResponses,
   prepInstructions,
   manageToken,
@@ -2550,6 +2603,7 @@ function insertBookingRecord({
   balanceDueCents?: number;
   hairLength?: string | null;
   hairColor?: string | null;
+  hasBoho?: boolean | number | null;
   intakeResponses?: unknown;
   prepInstructions?: string | null;
   manageToken?: string | null;
@@ -2577,10 +2631,11 @@ function insertBookingRecord({
       balance_due_cents,
       hair_length,
       hair_color,
+      has_boho,
       intake_responses,
       prep_instructions_snapshot,
       manage_token
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     serviceId,
     userId,
@@ -2602,6 +2657,7 @@ function insertBookingRecord({
     balanceDueCents,
     hairLength || null,
     hairColor || null,
+    hasBoho ? 1 : 0,
     asJsonText(intakeResponses),
     prepInstructions || service?.prep_instructions || null,
     token,
@@ -2715,7 +2771,7 @@ function insertPaymentTransaction({
 }
 
 app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, res) => {
-  const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor, intakeResponses, depositPolicyAccepted } = req.body;
+  const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor, hasBoho: rawHasBoho, intakeResponses, depositPolicyAccepted } = req.body;
   const parsedServiceId = Number(serviceId);
   const safeCustomerName = sanitizeString(customerName, 120);
   const requestedEmail = sanitizeString(customerEmail, 254).toLowerCase();
@@ -2761,8 +2817,10 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
     return res.status(400).json({ error: "Please select your hair length before booking." });
   }
 
+  const hasBoho = Boolean(rawHasBoho) && serviceSupportsBohoOption(service);
   const effectiveDuration = getEffectiveDurationMinutes(service, normalizedHairLength);
-  const effectiveServicePrice = getEffectivePriceCents(service, normalizedHairLength);
+  const effectiveServicePrice = getEffectivePriceCents(service, normalizedHairLength, hasBoho);
+  const balanceDueCents = calculateBalanceDueCents(effectiveServicePrice);
   const bookingUserId = authUser ? Number(authUser.id) : null;
   const bookingEmail = authUser ? String(authUser.email).toLowerCase() : requestedEmail;
 
@@ -2806,6 +2864,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           balanceDueCents: effectiveServicePrice,
           hairLength: normalizedHairLength,
           hairColor: safeHairColor,
+          hasBoho,
           intakeResponses: normalizedIntakeResponses,
           prepInstructions: service.prep_instructions,
         });
@@ -2830,6 +2889,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         isPending: true,
         hairLength: normalizedHairLength || undefined,
         hairColor: safeHairColor || undefined,
+        hasBoho,
         manageToken: inserted.manageToken,
       });
 
@@ -2864,9 +2924,10 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           paymentStatus: 'deposit_paid',
           depositAmountCents: depositAmount,
           depositBaseCents: DEPOSIT_BASE_AMOUNT_CENTS,
-          balanceDueCents: Math.max(effectiveServicePrice - DEPOSIT_BASE_AMOUNT_CENTS, 0),
+          balanceDueCents,
           hairLength: normalizedHairLength,
           hairColor: safeHairColor,
+          hasBoho,
           intakeResponses: normalizedIntakeResponses,
           prepInstructions: service.prep_instructions,
         });
@@ -2901,14 +2962,45 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           customer_email: bookingEmail,
           booking_date: date,
           service_name: service.name,
+          balance_due_cents: balanceDueCents,
         });
         return inserted;
       });
 
       const inserted = checkAndInsert();
+
+      sendConfirmationEmail({
+        customerName: safeCustomerName,
+        customerEmail: bookingEmail,
+        customerPhone: safeCustomerPhone,
+        serviceName: service.name,
+        date,
+        isTBD: false,
+        hairLength: normalizedHairLength || undefined,
+        hairColor: safeHairColor || undefined,
+        hasBoho,
+        balanceDueCents,
+        servicePriceCents: effectiveServicePrice,
+        manageToken: inserted.manageToken,
+      });
+
       io.emit("booking:updated");
 
-      return res.json({ success: true, url: `${APP_URL}/?booking=confirmed`, manageUrl: `${APP_URL}/manage?token=${inserted.manageToken}` });
+      return res.json({
+        success: true,
+        url: `${APP_URL}/?booking=confirmed`,
+        manageUrl: `${APP_URL}/manage?token=${inserted.manageToken}`,
+        booking: {
+          id: inserted.id,
+          serviceName: service.name,
+          date,
+          customerName: safeCustomerName,
+          balanceDueCents,
+          servicePriceCents: effectiveServicePrice,
+          hasBoho,
+          manageToken: inserted.manageToken,
+        },
+      });
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
     }
@@ -2945,9 +3037,10 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           stripe_customer_id,
           hair_length,
           hair_color,
+          has_boho,
           intake_responses,
           hold_expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'holding', ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'holding', ?, ?, ?, ?, ?, ?)
       `).run(
         attemptId,
         parsedServiceId,
@@ -2962,6 +3055,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         stripeCustomerId,
         normalizedHairLength,
         safeHairColor,
+        hasBoho ? 1 : 0,
         asJsonText(normalizedIntakeResponses),
         holdExpiresAt,
       );
@@ -3019,6 +3113,8 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         duration: String(effectiveDuration),
         hairLength: String(normalizedHairLength || ""),
         hairColor: String(safeHairColor || ""),
+        hasBoho: hasBoho ? "true" : "false",
+        balanceDueAmount: String(balanceDueCents),
         depositBaseAmount: String(DEPOSIT_BASE_AMOUNT_CENTS),
         depositChargeAmount: String(depositAmount),
         depositPolicy: "non_refundable_under_all_circumstances",
@@ -3101,6 +3197,9 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
         serviceName: existing.service_name,
         date: existing.booking_date,
         customerName: existing.customer_name,
+        balanceDueCents: existing.balance_due_cents,
+        servicePriceCents: existing.service_price_snapshot,
+        hasBoho: Boolean(existing.has_boho),
         manageToken: existing.manage_token,
       },
     };
@@ -3127,9 +3226,11 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
 
   const service = getServiceById(parsedServiceId) || { name: serviceName || 'Hair Service', price: Number(servicePrice || 0), prep_instructions: null };
   const bookingDate = String(date || attempt?.booking_date);
+  const hasBoho = metadata.hasBoho === "true" || attempt?.has_boho === 1 || Boolean(attempt?.has_boho);
   const normalizedHairLength = normalizeHairLengthSelection(service, hairLength || attempt?.hair_length || null);
   const serviceDuration = duration ? Number(duration) : Number(attempt?.duration || getEffectiveDurationMinutes(service, normalizedHairLength));
-  const servicePriceCents = servicePrice ? Number(servicePrice) : Number(attempt?.service_price_cents || getEffectivePriceCents(service, normalizedHairLength));
+  const servicePriceCents = servicePrice ? Number(servicePrice) : Number(attempt?.service_price_cents || getEffectivePriceCents(service, normalizedHairLength, hasBoho));
+  const balanceDueCents = calculateBalanceDueCents(servicePriceCents);
   const paymentAmount = Number(metadata.depositChargeAmount || session.amount_total || attempt?.amount_cents || DEPOSIT_AMOUNT_CENTS);
   const userIdVal = userId && userId !== "" && userId !== "null" ? Number(userId) : (attempt?.user_id || null);
   const email = sanitizeString(customerEmail || attempt?.customer_email || '', 254).toLowerCase();
@@ -3161,9 +3262,10 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
         paymentStatus: slotAvailable ? 'deposit_paid' : 'exception',
         depositAmountCents: paymentAmount,
         depositBaseCents: DEPOSIT_BASE_AMOUNT_CENTS,
-        balanceDueCents: Math.max(servicePriceCents - DEPOSIT_BASE_AMOUNT_CENTS, 0),
+        balanceDueCents,
         hairLength: normalizedHairLength,
         hairColor: hairColor || attempt?.hair_color || null,
+        hasBoho,
         intakeResponses: intake,
         prepInstructions: service.prep_instructions,
       });
@@ -3211,6 +3313,7 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
           customer_email: email,
           booking_date: bookingDate,
           service_name: service.name || serviceName || 'Hair Service',
+          balance_due_cents: balanceDueCents,
         });
       }
 
@@ -3226,6 +3329,9 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
       isTBD: false,
       hairLength: normalizedHairLength || undefined,
       hairColor: hairColor || attempt?.hair_color || undefined,
+      hasBoho,
+      balanceDueCents,
+      servicePriceCents,
       manageToken: inserted.manageToken,
     });
 
@@ -3240,6 +3346,9 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
         serviceName: service?.name || serviceName || 'Hair Service',
         date: bookingDate,
         customerName: name,
+        balanceDueCents,
+        servicePriceCents,
+        hasBoho,
         manageToken: inserted.manageToken,
       },
     };

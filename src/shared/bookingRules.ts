@@ -15,6 +15,8 @@ const LENGTH_EXTRA_MINUTES: Record<HairLengthOption, number> = {
   'Butt Length': 120,
 };
 
+export const BOHO_ADDON_PRICE_CENTS = 2000; // $20.00 extra
+
 type ServiceLike = {
   name?: string | null;
   category?: string | null;
@@ -145,6 +147,22 @@ export function serviceSupportsHairLength(service: ServiceLike | null | undefine
   return getHairLengthPricing(service) !== null;
 }
 
+export function serviceSupportsBohoOption(service: ServiceLike | string | null | undefined): boolean {
+  if (!service) return false;
+  const name = typeof service === 'string' ? service : String(service.name || '');
+  return name.trim().toLowerCase() === 'small/medium knotless braids';
+}
+
+export function getBohoExtraPriceCents(
+  service: ServiceLike | string | null | undefined,
+  hasBoho: boolean | null | undefined,
+): number {
+  if (!hasBoho || !serviceSupportsBohoOption(service)) {
+    return 0;
+  }
+  return BOHO_ADDON_PRICE_CENTS;
+}
+
 export function normalizeHairLengthSelection(
   service: ServiceLike | null | undefined,
   hairLength: string | null | undefined,
@@ -189,15 +207,15 @@ export function getHairLengthExtraPriceCents(
 export function getEffectivePriceCents(
   service: ServiceLike | null | undefined,
   hairLength: string | null | undefined,
+  hasBoho?: boolean | null,
 ): number {
   const basePrice = Number(service?.price || 0);
   const normalized = normalizeHairLengthSelection(service, hairLength);
   const pricing = getHairLengthPricing(service);
-  if (!normalized || !pricing) {
-    return basePrice;
-  }
+  const lengthPrice = normalized && pricing ? pricing[normalized] : basePrice;
+  const bohoExtra = getBohoExtraPriceCents(service, hasBoho);
 
-  return pricing[normalized];
+  return lengthPrice + bohoExtra;
 }
 
 export function getEffectiveDurationMinutes(
@@ -211,6 +229,15 @@ export function getEffectiveDurationMinutes(
     return durations[normalized];
   }
   return baseDuration + getHairLengthExtraMinutes(service, hairLength);
+}
+
+export function calculateBalanceDueCents(servicePriceCents: number): number {
+  if (servicePriceCents === 0) return 0;
+  return Math.max(servicePriceCents - DEPOSIT_BASE_AMOUNT_CENTS, 0);
+}
+
+export function formatCurrencyCents(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
 }
 
 export function isServicePriceCompatibleWithDeposit(priceCents: number): boolean {

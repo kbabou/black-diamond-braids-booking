@@ -25,6 +25,8 @@ import {
   ArrowLeft,
   Settings,
   Shield,
+  Sparkles,
+  Check,
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -34,13 +36,18 @@ import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
 import {
   BALANCE_PAYMENT_METHODS,
+  BOHO_ADDON_PRICE_CENTS,
   DEPOSIT_DISPLAY,
   DEPOSIT_POLICY_LABEL,
   HAIR_LENGTH_OPTIONS,
+  calculateBalanceDueCents,
+  formatCurrencyCents,
+  getBohoExtraPriceCents,
   getEffectivePriceCents,
   getEffectiveDurationMinutes,
   getHairLengthExtraPriceCents,
   normalizeHairLengthSelection,
+  serviceSupportsBohoOption,
   serviceSupportsHairLength,
 } from './shared/bookingRules';
 import type { HairLengthOption } from './shared/bookingRules';
@@ -76,6 +83,7 @@ export default function App() {
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [selectedLength, setSelectedLength] = useState<HairLengthOption | null>(null);
+  const [addBoho, setAddBoho] = useState<boolean>(false);
   const [selectedColor, setSelectedColor] = useState('1B');
   const [mixColorDetails, setMixColorDetails] = useState('');
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
@@ -493,6 +501,7 @@ export default function App() {
     setCustomerPhone('');
     setBookingError('');
     setSelectedLength(null);
+    setAddBoho(false);
     setSelectedColor('1B');
     setMixColorDetails('');
     setSelectedService(null);
@@ -517,6 +526,7 @@ export default function App() {
 
   useEffect(() => {
     setSelectedLength(null);
+    setAddBoho(false);
     setIntakeResponses({});
     setDepositPolicyAccepted(false);
   }, [selectedService?.id]);
@@ -534,9 +544,12 @@ export default function App() {
   ];
 
   const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
-  const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength);
+  const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength, addBoho);
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
-  const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho');
+  const bohoExtraPrice = getBohoExtraPriceCents(selectedService, addBoho);
+  const balanceDueCents = calculateBalanceDueCents(effectiveServicePrice);
+  const isBohoOptionAvailable = serviceSupportsBohoOption(selectedService);
+  const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho') || addBoho;
   const selectedServiceIsConsultation = selectedService?.price === 0;
   const bufferMinutes = Number(settings.buffer_minutes || 0);
   const now = Date.now();
@@ -560,7 +573,7 @@ export default function App() {
 
   useEffect(() => {
     setSelectedTime(null);
-  }, [bookingDate, selectedService?.id, selectedLength]);
+  }, [bookingDate, selectedService?.id, selectedLength, addBoho]);
 
   useEffect(() => {
     setManageRescheduleDate(null);
@@ -639,6 +652,7 @@ export default function App() {
           hairColor: selectedColor === 'MIX'
             ? `Mix Color: ${mixColorDetails.trim()}`
             : selectedColor,
+          hasBoho: addBoho,
           intakeResponses,
           depositPolicyAccepted,
         }),
@@ -660,7 +674,7 @@ export default function App() {
         setCheckoutClientSecret(data.clientSecret);
         setCheckoutSessionId(data.id);
         setBookingStep(4);
-      } else if (data.success && data.url) {
+      } else if (data.success) {
         fetch('/api/analytics/event', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -670,7 +684,17 @@ export default function App() {
             metadata: { serviceId: selectedService.id, serviceName: selectedService.name },
           }),
         }).catch(() => {});
-        window.location.href = data.url;
+
+        if (data.booking) {
+          setSuccessMode('confirmed');
+          setSuccessBooking(data.booking);
+          setShowSuccessModal(true);
+          setIsBookingModalOpen(false);
+          fetchBookedSlots();
+          fetchMyBookings();
+        } else if (data.url) {
+          window.location.href = data.url;
+        }
       } else {
         setBookingError(data.error || 'Could not initiate payment. Please try again.');
       }
@@ -1292,6 +1316,48 @@ export default function App() {
                             </div>
                           )}
 
+                          {/* Boho Add-on option for Small/Medium Knotless Braids */}
+                          {isBohoOptionAvailable && selectedLength && (
+                            <div className="p-4 rounded-2xl border border-[#ff0090]/30 bg-[#ff0090]/5 animate-in fade-in slide-in-from-top-2 duration-300">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <Sparkles size={16} className="text-[#ff0090]" />
+                                    <p className="text-xs font-bold text-white uppercase tracking-wider">
+                                      Add Boho Curls?
+                                    </p>
+                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#ff0090]/20 text-[#ff0090] border border-[#ff0090]/30">
+                                      +$20
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-white/60 mt-1 leading-relaxed">
+                                    Add curly boho curls to your braids for a goddess boho style. (Braiding hair is provided; please bring your preferred curly hair).
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setAddBoho(!addBoho)}
+                                  data-testid="booking-addon-boho"
+                                  className={cn(
+                                    "px-4 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 shrink-0 flex items-center gap-1.5",
+                                    addBoho
+                                      ? "bg-[#ff0090] text-white shadow-md shadow-[#ff0090]/30"
+                                      : "bg-white/10 hover:bg-white/15 text-white/80 border border-white/10 hover:border-[#ff0090]/40"
+                                  )}
+                                >
+                                  {addBoho ? (
+                                    <>
+                                      <Check size={14} />
+                                      Added (+$20)
+                                    </>
+                                  ) : (
+                                    "+ Add (+$20)"
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
                           {/* Hair Color */}
                           <div>
                             <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Braiding Hair Color</p>
@@ -1523,24 +1589,39 @@ export default function App() {
                           {!selectedServiceIsConsultation ? (
                             <>
                               <div className="flex justify-between items-center mb-2">
-                                <span className="text-sm font-medium text-white">Service Total</span>
-                                <span className="font-bold text-white">{formatPrice(effectiveServicePrice)}</span>
+                                <span className="text-sm font-medium text-white">Total Service Price</span>
+                                <span className="font-bold text-white text-base">{formatPrice(effectiveServicePrice)}</span>
                               </div>
                               {serviceSupportsHairLength(selectedService) && (
-                                <div className="flex justify-between items-center text-xs text-white/55 mb-2">
-                                  <span>{selectedLength}</span>
+                                <div className="flex justify-between items-center text-xs text-white/55 mb-1.5">
+                                  <span>Length: {selectedLength}</span>
                                   <span>
                                     {selectedLengthExtraPrice > 0
-                                      ? `Starting price + ${formatPrice(selectedLengthExtraPrice)}`
-                                      : 'Included in starting price'}
+                                      ? `+${formatPrice(selectedLengthExtraPrice)}`
+                                      : 'Included'}
                                   </span>
                                 </div>
                               )}
-                              <div className="flex justify-between items-center text-[#ff0090]">
-                                <span className="text-sm font-bold">Deposit Due Now</span>
+                              {bohoExtraPrice > 0 && (
+                                <div className="flex justify-between items-center text-xs text-pink-300 mb-1.5 font-medium">
+                                  <span className="flex items-center gap-1.5">
+                                    <Sparkles size={12} className="text-[#ff0090]" />
+                                    Boho Curls Add-on
+                                  </span>
+                                  <span>+{formatPrice(bohoExtraPrice)}</span>
+                                </div>
+                              )}
+                              <div className="flex justify-between items-center text-[#ff0090] pt-2 border-t border-white/5 mt-2">
+                                <span className="text-sm font-bold">Deposit Due Today</span>
                                 <span className="font-bold text-lg">{DEPOSIT_DISPLAY}</span>
                               </div>
-                              <p className="text-[10px] text-white/30 mt-1">{DEPOSIT_POLICY_LABEL}. Balance due at appointment via {BALANCE_PAYMENT_METHODS}.</p>
+                              <p className="text-[10px] text-white/40 mt-0.5">{DEPOSIT_POLICY_LABEL} (non-refundable)</p>
+                              
+                              <div className="flex justify-between items-center text-xs text-white/80 pt-2 border-t border-white/5 mt-2">
+                                <span className="font-semibold">Remaining Balance Due at Service</span>
+                                <span className="font-bold text-emerald-400 text-sm">{formatPrice(balanceDueCents)}</span>
+                              </div>
+                              <p className="text-[10px] text-white/40 mt-0.5">Payable upon arrival via {BALANCE_PAYMENT_METHODS}.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-2">
@@ -2615,7 +2696,17 @@ export default function App() {
                 <div className="mb-6 rounded-2xl bg-black/30 border border-white/10 p-4 text-left text-sm text-white/70 space-y-2">
                   <p><span className="text-white font-bold">Service:</span> {successBooking.serviceName}</p>
                   <p><span className="text-white font-bold">Time:</span> {new Date(successBooking.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
-                  <p><span className="text-white font-bold">Remaining balance:</span> Due at appointment via {BALANCE_PAYMENT_METHODS}.</p>
+                  {successBooking.hasBoho && (
+                    <p className="text-pink-300"><span className="text-white font-bold">Add-on:</span> Boho Curls (+$20.00)</p>
+                  )}
+                  {typeof successBooking.balanceDueCents === 'number' && successBooking.balanceDueCents > 0 ? (
+                    <p>
+                      <span className="text-white font-bold">Remaining balance:</span>{' '}
+                      <span className="text-[#ff0090] font-bold">{formatCurrencyCents(successBooking.balanceDueCents)}</span> (due at appointment via {BALANCE_PAYMENT_METHODS})
+                    </p>
+                  ) : (
+                    <p><span className="text-white font-bold">Remaining balance:</span> Due at appointment via {BALANCE_PAYMENT_METHODS}.</p>
+                  )}
                   <p><span className="text-white font-bold">Arrival:</span> Please arrive on time and ready for your appointment.</p>
                 </div>
               )}

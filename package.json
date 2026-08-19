@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
+    "test:email": "tsx scripts/test-email.ts",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed"
   },
@@ -48,13 +49,13 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.14.0",
     "@types/nodemailer": "^7.0.11",
-    "autoprefixer": "^10.4.21",
-    "tailwindcss": "^4.1.14",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^6.0.3",
+    "playwright": "^1.55.0",
+    "tailwindcss": "^4.3.1",
     "tsx": "^4.21.0",
-    "typescript": "~5.8.2",
-    "vite": "^8.1.0"
-  },
-  "overrides": {
-    "esbuild": "^0.28.1"
+    "typescript": "^5.8.2",
+    "vite": "^7.0.4"
   }
 }
