@@ -284,3 +284,18 @@ export function normalizeBusinessHours(value: unknown) {
 
   return normalized;
 }
+
+export function isCustomStyleService(
+  service: { name?: string | null; category?: string | null; requires_quote?: boolean | number | null; price?: number | null } | null | undefined
+): boolean {
+  if (!service) return false;
+  const name = String(service.name || '').trim().toLowerCase();
+  const category = String(service.category || '').trim().toLowerCase();
+  return (
+    name.includes('custom') ||
+    category === 'custom' ||
+    Boolean(service.requires_quote) ||
+    service.price === 0
+  );
+}
+

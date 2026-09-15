@@ -16,6 +16,7 @@ import {
   normalizeBusinessHours,
   normalizeHairLengthSelection,
   serviceSupportsHairLength,
+  isCustomStyleService,
 } from '../src/shared/bookingRules';
 
 test('hair length rules only apply to eligible services', () => {
@@ -160,3 +161,12 @@ test('consultation services are price-compatible with zero deposit and preserve 
   assert.equal(isServicePriceCompatibleWithDeposit(0), true);
   assert.equal(calculateBalanceDueCents(0), 0);
 });
+
+test('isCustomStyleService detects custom styles regardless of price ($50 or $0)', () => {
+  assert.equal(isCustomStyleService({ name: 'Custom / Other Style', price: 5000, category: 'Custom' }), true);
+  assert.equal(isCustomStyleService({ name: 'Custom / Other Style', price: 0, category: 'Custom' }), true);
+  assert.equal(isCustomStyleService({ name: 'Any Other', price: 20000, category: 'Custom' }), true);
+  assert.equal(isCustomStyleService({ name: 'Special Request', price: 10000, requires_quote: 1 }), true);
+  assert.equal(isCustomStyleService({ name: '2 Stitch Cornrows', price: 5000, category: 'Cornrows' }), false);
+});
+

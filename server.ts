@@ -33,6 +33,7 @@ import {
   SALON_TIMEZONE,
   serviceSupportsBohoOption,
   serviceSupportsHairLength,
+  isCustomStyleService,
 } from "./src/shared/bookingRules";
 
 if (!process.env.TZ) {
@@ -3065,19 +3066,20 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
 
   const depositAmount = DEPOSIT_AMOUNT_CENTS;
   const bookingIsConsultationRequest = service.price === 0;
+  const serviceIsCustom = isCustomStyleService(service);
 
   if (!bookingIsConsultationRequest && depositPolicyAccepted !== true) {
     return res.status(400).json({ error: "Please agree to the non-refundable deposit policy before booking." });
   }
 
-  if (bookingIsConsultationRequest && customStyleConfirmed !== true) {
+  if (serviceIsCustom && customStyleConfirmed !== true) {
     return res.status(400).json({
       error: "Custom styles require prior confirmation with the studio. Please message or call us at (555) 010-0000 with reference photos and confirm before booking.",
     });
   }
 
   const safeCustomStyleNotes = sanitizeString(customStyleNotes || '', 500) || null;
-  if (bookingIsConsultationRequest && safeCustomStyleNotes) {
+  if (serviceIsCustom && safeCustomStyleNotes) {
     normalizedIntakeResponses = {
       ...normalizedIntakeResponses,
       custom_style_notes: safeCustomStyleNotes,

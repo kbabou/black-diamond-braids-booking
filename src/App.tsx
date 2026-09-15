@@ -50,6 +50,7 @@ import {
   normalizeHairLengthSelection,
   serviceSupportsBohoOption,
   serviceSupportsHairLength,
+  isCustomStyleService,
 } from './shared/bookingRules';
 import type { HairLengthOption } from './shared/bookingRules';
 
@@ -573,6 +574,7 @@ export default function App() {
   const isBohoOptionAvailable = serviceSupportsBohoOption(selectedService);
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho') || addBoho;
   const selectedServiceIsConsultation = selectedService?.price === 0;
+  const selectedServiceIsCustom = isCustomStyleService(selectedService);
   const bufferMinutes = Number(settings.buffer_minutes || 0);
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
@@ -644,7 +646,7 @@ export default function App() {
       setBookingError('Please agree to the non-refundable deposit policy before booking.');
       return;
     }
-    if (selectedServiceIsConsultation && !customStyleConfirmed) {
+    if (selectedServiceIsCustom && !customStyleConfirmed) {
       setBookingError('Please confirm that you have contacted the studio with photos of your custom style before requesting an appointment.');
       return;
     }
@@ -681,8 +683,8 @@ export default function App() {
           hasBoho: addBoho,
           intakeResponses,
           depositPolicyAccepted,
-          customStyleConfirmed: selectedServiceIsConsultation ? customStyleConfirmed : undefined,
-          customStyleNotes: selectedServiceIsConsultation && customStyleNotes.trim() ? customStyleNotes.trim() : undefined,
+          customStyleConfirmed: selectedServiceIsCustom ? customStyleConfirmed : undefined,
+          customStyleNotes: selectedServiceIsCustom && customStyleNotes.trim() ? customStyleNotes.trim() : undefined,
         }),
       });
 
@@ -1229,7 +1231,7 @@ export default function App() {
                       Bring Hair
                     </span>
                   )}
-                  {service.price === 0 && (
+                  {isCustomStyleService(service) && (
                     <span className="px-2 py-1 rounded-md bg-[#ff0090]/15 text-[#ff0090] border border-[#ff0090]/30 uppercase tracking-wider text-[10px] font-bold">
                       Pre-Approval Required
                     </span>
@@ -1338,7 +1340,7 @@ export default function App() {
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/50">
                               <span>~{formatDuration(s.duration)}</span>
                               {s.hair_included === false && <span className="text-amber-300">Bring hair</span>}
-                              {s.price === 0 && (
+                              {isCustomStyleService(s) && (
                                 <span className="text-amber-400 font-semibold">Message first</span>
                               )}
                             </div>
@@ -1351,7 +1353,7 @@ export default function App() {
                         <div ref={lengthColorRef} className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
 
                           {/* Pre-approval banner for custom/consultation styles */}
-                          {selectedServiceIsConsultation && (
+                          {selectedServiceIsCustom && (
                             <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
                               <div className="flex items-center gap-2">
                                 <MessageSquare size={18} className="text-amber-400 shrink-0" />
@@ -1727,97 +1729,100 @@ export default function App() {
                               <p className="text-[10px] text-white/40 mt-0.5">Payable upon arrival via {BALANCE_PAYMENT_METHODS}.</p>
                             </>
                           ) : (
-                            <div className="space-y-4">
-                              <div className="flex justify-between items-center py-1">
-                                <span className="text-sm font-bold text-[#ff0090]">Custom Consultation</span>
-                                <span className="text-xs text-amber-300 font-semibold uppercase tracking-wider">Pre-Approval Required</span>
-                              </div>
-
-                              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-                                <div className="flex items-center gap-2 text-amber-300 font-bold text-xs uppercase tracking-wider">
-                                  <AlertTriangle size={15} className="shrink-0" />
-                                  <span>Must Confirm With Studio First</span>
-                                </div>
-                                <p className="text-xs text-white/80 leading-relaxed">
-                                  Before requesting a custom style, you must text or call the studio at <a href="tel:5550100000" className="text-amber-300 underline font-semibold">(555) 010-0000</a> with photos of what you're looking to get so we can confirm it is doable and provide an accurate quote.
-                                </p>
-                              </div>
-
-                              <div>
-                                <label className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
-                                  Style Description / Reference Details <span className="text-white/30 text-[10px] lowercase font-normal">(optional)</span>
-                                </label>
-                                <textarea
-                                  value={customStyleNotes}
-                                  onChange={(e) => setCustomStyleNotes(e.target.value)}
-                                  data-testid="booking-custom-style-notes"
-                                  rows={2}
-                                  className="w-full p-3 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-xs text-white resize-none placeholder:text-white/30"
-                                  placeholder="e.g. 4 stitch braids with zigzag design, sent photos via text"
-                                />
-                              </div>
-
-                              <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-black/40 border border-amber-500/30 hover:border-amber-500/50 cursor-pointer transition-colors">
-                                <input
-                                  type="checkbox"
-                                  checked={customStyleConfirmed}
-                                  onChange={(e) => setCustomStyleConfirmed(e.target.checked)}
-                                  data-testid="booking-custom-style-confirmed"
-                                  className="mt-0.5 h-4 w-4 rounded border-amber-500/40 bg-black accent-[#ff0090] shrink-0"
-                                />
-                                <span className="text-xs text-white/85 leading-relaxed">
-                                  I confirm that I have messaged or contacted Black Diamond Braids at <strong className="text-amber-300">(555) 010-0000</strong> with photos of what I want to get, and confirmed that this style is doable.
-                                </span>
-                              </label>
+                            <div className="flex justify-between items-center py-1">
+                              <span className="text-sm font-bold text-[#ff0090]">Custom Style</span>
+                              <span className="text-xs text-amber-300 font-semibold uppercase tracking-wider">Price TBD / Consultation</span>
                             </div>
                           )}
                         </div>
-                        {/* ADDED: Non-refundable deposit disclaimer — clearly shown before payment */}
-                        {!selectedServiceIsConsultation && (
-                          <>
-                            <div className="flex items-start gap-2 pt-2 border-t border-white/5">
-                              <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
-                              <p className="text-[11px] text-amber-400/80 leading-relaxed">
-                                <span className="font-bold text-amber-400">Deposit Policy:</span> The {DEPOSIT_POLICY_LABEL} ({DEPOSIT_DISPLAY} charged today) is{' '}
-                                <span className="font-bold">non-refundable under all circumstances</span>. By proceeding, you acknowledge and agree
-                                to this policy. Please ensure your selected date and time are correct before booking.
-                                The remaining balance is due at your appointment and may be paid by {BALANCE_PAYMENT_METHODS}.
+
+                        {/* Custom Style Pre-Approval & Mandatory Confirmation */}
+                        {selectedServiceIsCustom && (
+                          <div className="space-y-3 pt-2 border-t border-white/10">
+                            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                              <div className="flex items-center gap-2 text-amber-300 font-bold text-xs uppercase tracking-wider">
+                                <AlertTriangle size={15} className="shrink-0" />
+                                <span>Must Confirm With Studio First</span>
+                              </div>
+                              <p className="text-xs text-white/80 leading-relaxed">
+                                Before booking a custom style, you must text or call the studio at <a href="tel:5550100000" className="text-amber-300 underline font-semibold">(555) 010-0000</a> with photos of what you're looking to get so we can confirm it is doable and quote your style.
                               </p>
                             </div>
-                            <label className="flex items-start gap-3 p-3 rounded-2xl bg-black/40 border border-white/10 cursor-pointer hover:border-[#ff0090]/40 transition-colors">
+
+                            <div>
+                              <label className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
+                                Style Description / Reference Details <span className="text-white/30 text-[10px] lowercase font-normal">(optional)</span>
+                              </label>
+                              <textarea
+                                value={customStyleNotes}
+                                onChange={(e) => setCustomStyleNotes(e.target.value)}
+                                data-testid="booking-custom-style-notes"
+                                rows={2}
+                                className="w-full p-3 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-xs text-white resize-none placeholder:text-white/30"
+                                placeholder="e.g. 4 stitch braids with zigzag design, sent photos via text"
+                              />
+                            </div>
+
+                            <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-black/40 border border-amber-500/30 hover:border-amber-500/50 cursor-pointer transition-colors">
                               <input
                                 type="checkbox"
-                                checked={depositPolicyAccepted}
-                                onChange={(e) => setDepositPolicyAccepted(e.target.checked)}
-                                data-testid="booking-deposit-policy"
-                                className="mt-0.5 h-4 w-4 rounded border-white/20 bg-black accent-[#ff0090] shrink-0"
+                                checked={customStyleConfirmed}
+                                onChange={(e) => setCustomStyleConfirmed(e.target.checked)}
+                                data-testid="booking-custom-style-confirmed"
+                                className="mt-0.5 h-4 w-4 rounded border-amber-500/40 bg-black accent-[#ff0090] shrink-0"
                               />
-                              <span className="text-xs text-white/75 leading-relaxed">
-                                I have read and agree to the non-refundable deposit policy.
+                              <span className="text-xs text-white/85 leading-relaxed">
+                                I confirm that I have messaged or contacted Black Diamond Braids at <strong className="text-amber-300">(555) 010-0000</strong> with photos of what I want to get, and confirmed that this style is doable.
                               </span>
                             </label>
-                          </>
+                          </div>
                         )}
                       </div>
-
-                      {/* ADDED: Inline booking error display */}
-                      {bookingError && (
-                        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium">
-                          {bookingError}
-                        </div>
+                      {/* ADDED: Non-refundable deposit disclaimer — clearly shown before payment */}
+                      {!selectedServiceIsConsultation && (
+                        <>
+                          <div className="flex items-start gap-2 pt-2 border-t border-white/5">
+                            <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                            <p className="text-[11px] text-amber-400/80 leading-relaxed">
+                              <span className="font-bold text-amber-400">Deposit Policy:</span> The {DEPOSIT_POLICY_LABEL} ({DEPOSIT_DISPLAY} charged today) is{' '}
+                              <span className="font-bold">non-refundable under all circumstances</span>. By proceeding, you acknowledge and agree
+                              to this policy. Please ensure your selected date and time are correct before booking.
+                              The remaining balance is due at your appointment and may be paid by {BALANCE_PAYMENT_METHODS}.
+                            </p>
+                          </div>
+                          <label className="flex items-start gap-3 p-3 rounded-2xl bg-black/40 border border-white/10 cursor-pointer hover:border-[#ff0090]/40 transition-colors">
+                            <input
+                              type="checkbox"
+                              checked={depositPolicyAccepted}
+                              onChange={(e) => setDepositPolicyAccepted(e.target.checked)}
+                              data-testid="booking-deposit-policy"
+                              className="mt-0.5 h-4 w-4 rounded border-white/20 bg-black accent-[#ff0090] shrink-0"
+                            />
+                            <span className="text-xs text-white/75 leading-relaxed">
+                              I have read and agree to the non-refundable deposit policy.
+                            </span>
+                          </label>
+                        </>
                       )}
 
-                      <button
-                        onClick={handleBooking}
-                        disabled={
-                          isBookingLoading ||
-                          !customerName.trim() ||
-                          !customerEmail.trim() ||
-                          !customerPhone.trim() ||
-                          (!selectedServiceIsConsultation && !depositPolicyAccepted) ||
-                          (selectedServiceIsConsultation && !customStyleConfirmed)
-                        }
-                        data-testid="booking-submit"
+                      {/* ADDED: Inline booking error display */}
+                    {bookingError && (
+                      <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium">
+                        {bookingError}
+                      </div>
+                    )}
+
+                    <button
+                      onClick={handleBooking}
+                      disabled={
+                        isBookingLoading ||
+                        !customerName.trim() ||
+                        !customerEmail.trim() ||
+                        !customerPhone.trim() ||
+                        (!selectedServiceIsConsultation && !depositPolicyAccepted) ||
+                        (selectedServiceIsCustom && !customStyleConfirmed)
+                      }
+                      data-testid="booking-submit"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                       >
                         {isBookingLoading ? (
