@@ -9,6 +9,13 @@ export async function resetTestData(request: APIRequestContext) {
   expect(response.ok()).toBeTruthy();
 }
 
+export async function beforeEachTest(request: APIRequestContext, page: Page) {
+  await page.route(/postimg\.cc/, (route) => route.abort());
+  await page.route(/accounts\.google\.com/, (route) => route.abort());
+  await resetTestData(request);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+}
+
 export async function loginAs(
   page: Page,
   role: 'customer' | 'admin',
@@ -21,8 +28,7 @@ export async function loginAs(
     redirect: '/',
   });
 
-  await page.goto(`/api/test/login?${params.toString()}`);
-  await page.waitForLoadState('networkidle');
+  await page.goto(`/api/test/login?${params.toString()}`, { waitUntil: 'domcontentloaded' });
 }
 
 export async function openBookingModal(page: Page) {
@@ -75,6 +81,13 @@ export async function acceptDepositPolicyIfVisible(page: Page) {
   }
 }
 
+export async function acceptCustomStyleConfirmationIfVisible(page: Page) {
+  const customCheckbox = page.getByTestId('booking-custom-style-confirmed');
+  if (await customCheckbox.count()) {
+    await customCheckbox.check();
+  }
+}
+
 export async function completeBookingFlow(
   page: Page,
   details: { serviceName: string; date: string; time: string; name: string; email: string; phone: string; hairLength?: 'Mid Back' | 'Waist Length' | 'Butt Length' },
@@ -92,6 +105,7 @@ export async function completeBookingFlow(
   await page.getByTestId('booking-continue-date').click();
   await fillBookingDetails(page, details);
   await acceptDepositPolicyIfVisible(page);
+  await acceptCustomStyleConfirmationIfVisible(page);
   await page.getByTestId('booking-submit').click();
   await expect(page.getByTestId('booking-success-modal')).toBeVisible();
 }

@@ -1,11 +1,9 @@
 import { expect, test } from '@playwright/test';
 
-import { loginAs, openBookingModal, resetTestData } from './helpers';
+import { beforeEachTest, loginAs, openBookingModal } from './helpers';
 
 test.beforeEach(async ({ request, page }) => {
-  await resetTestData(request);
-  await page.goto('/');
-  await page.waitForLoadState('networkidle');
+  await beforeEachTest(request, page);
 });
 
 test('homepage and booking modal critical surfaces load', async ({ page }) => {

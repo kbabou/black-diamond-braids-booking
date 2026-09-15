@@ -27,6 +27,7 @@ import {
   Shield,
   Sparkles,
   Check,
+  AlertTriangle,
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -119,6 +120,8 @@ export default function App() {
   const [checkoutSessionId, setCheckoutSessionId] = useState<string | null>(null);
   const [isCheckoutConfirming, setIsCheckoutConfirming] = useState(false);
   const [depositPolicyAccepted, setDepositPolicyAccepted] = useState(false);
+  const [customStyleConfirmed, setCustomStyleConfirmed] = useState(false);
+  const [customStyleNotes, setCustomStyleNotes] = useState('');
   const [isE2ETestMode, setIsE2ETestMode] = useState(false);
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -127,18 +130,32 @@ export default function App() {
   const googleButtonRef = useRef<HTMLDivElement>(null);
   const [intakeResponses, setIntakeResponses] = useState<Record<string, string | boolean>>({});
 
+  const checkoutSessionIdRef = useRef<string | null>(null);
+  const isBookingModalOpenRef = useRef<boolean>(false);
+  const isCheckoutConfirmingRef = useRef<boolean>(false);
+  const handleEmbeddedCheckoutCompleteRef = useRef<(overrideSessionId?: string) => Promise<void>>(() => Promise.resolve());
+
+  useEffect(() => {
+    checkoutSessionIdRef.current = checkoutSessionId;
+  }, [checkoutSessionId]);
+
+  useEffect(() => {
+    isBookingModalOpenRef.current = isBookingModalOpen;
+  }, [isBookingModalOpen]);
+
+  useEffect(() => {
+    isCheckoutConfirmingRef.current = isCheckoutConfirming;
+  }, [isCheckoutConfirming]);
+
   // Auth & Data Fetching
   const fetchUser = async () => {
     try {
       const res = await fetch('/api/auth/me');
       if (res.ok) {
         const data = await res.json();
-        // CHANGED: Trust server-side isAdmin flag instead of hardcoding email on client
         setUser(data);
       }
-    } catch (err) {
-      // Silent fail — user is just not logged in
-    }
+    } catch (err) {}
   };
 
   const fetchMyBookings = async () => {
@@ -189,16 +206,14 @@ export default function App() {
       if (cfg.googleClientId) setGoogleClientId(cfg.googleClientId);
       if (cfg.stripePublishableKey) setStripePromise(loadStripe(cfg.stripePublishableKey));
       setIsE2ETestMode(Boolean(cfg.e2eTestMode));
-    }).catch(() => {});
+    }).catch(err => console.error("Config fetch error:", err));
+
     Promise.all([fetchUser(), fetchBookedSlots(), fetchServices(), fetchGallery(), fetchSettings()])
       .finally(() => setIsInitialLoading(false)); // ADDED: mark initial load complete
   }, []);
 
   useEffect(() => {
     if (user) fetchMyBookings();
-  }, [user]);
-
-  useEffect(() => {
     if (user?.email) {
       setCustomerEmail((current) => current || user.email);
     }
@@ -211,6 +226,9 @@ export default function App() {
     socket.on('booking:updated', () => {
       fetchBookedSlots();
       if (user) fetchMyBookings();
+      if (isBookingModalOpenRef.current && checkoutSessionIdRef.current && !isCheckoutConfirmingRef.current) {
+        handleEmbeddedCheckoutCompleteRef.current(checkoutSessionIdRef.current);
+      }
     });
 
     socket.on('services:updated', () => {
@@ -513,6 +531,8 @@ export default function App() {
     setCheckoutSessionId(null);
     setIsCheckoutConfirming(false);
     setDepositPolicyAccepted(false);
+    setCustomStyleConfirmed(false);
+    setCustomStyleNotes('');
   };
 
   // Auto-scroll to the length/color options when a service is selected
@@ -529,6 +549,8 @@ export default function App() {
     setAddBoho(false);
     setIntakeResponses({});
     setDepositPolicyAccepted(false);
+    setCustomStyleConfirmed(false);
+    setCustomStyleNotes('');
   }, [selectedService?.id]);
 
   const HAIR_COLORS = [
@@ -622,6 +644,10 @@ export default function App() {
       setBookingError('Please agree to the non-refundable deposit policy before booking.');
       return;
     }
+    if (selectedServiceIsConsultation && !customStyleConfirmed) {
+      setBookingError('Please confirm that you have contacted the studio with photos of your custom style before requesting an appointment.');
+      return;
+    }
     if (!selectedServiceIsConsultation && !stripePromise && !isE2ETestMode) {
       setBookingError('Stripe checkout is not configured. Please contact the studio.');
       return;
@@ -655,6 +681,8 @@ export default function App() {
           hasBoho: addBoho,
           intakeResponses,
           depositPolicyAccepted,
+          customStyleConfirmed: selectedServiceIsConsultation ? customStyleConfirmed : undefined,
+          customStyleNotes: selectedServiceIsConsultation && customStyleNotes.trim() ? customStyleNotes.trim() : undefined,
         }),
       });
 
@@ -706,33 +734,69 @@ export default function App() {
     }
   };
 
-  const handleEmbeddedCheckoutComplete = async () => {
-    if (!checkoutSessionId || isCheckoutConfirming) return;
+  const handleEmbeddedCheckoutComplete = async (overrideSessionId?: string) => {
+    const activeSessionId = overrideSessionId || checkoutSessionIdRef.current || checkoutSessionId;
+    if (!activeSessionId || isCheckoutConfirmingRef.current) return;
     setIsCheckoutConfirming(true);
     setBookingError('');
 
-    try {
-      const response = await fetch(`/api/booking-confirm?session_id=${encodeURIComponent(checkoutSessionId)}`);
-      const data = await response.json();
+    const maxAttempts = 3;
+    const baseDelayMs = 1500;
 
-      if (data.success) {
-        setSuccessMode('confirmed');
-        setSuccessBooking(data.booking || null);
-        setShowSuccessModal(true);
-        setIsBookingModalOpen(false);
-        setCheckoutClientSecret(null);
-        setCheckoutSessionId(null);
-        fetchBookedSlots();
-        fetchMyBookings();
-      } else {
-        setBookingError(data.message || data.error || 'Payment finished, but your booking needs manual review. Please text the studio.');
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await fetch(`/api/booking-confirm?session_id=${encodeURIComponent(activeSessionId)}`);
+
+        let data: any = null;
+        try {
+          data = await response.json();
+        } catch (parseErr) {
+          // If edge proxy or network returned non-JSON (e.g. 502/504 Bad Gateway during brief restart or mobile network reset)
+          if (attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+            continue;
+          }
+          throw parseErr;
+        }
+
+        if (data?.success) {
+          setSuccessMode('confirmed');
+          setSuccessBooking(data.booking || null);
+          setShowSuccessModal(true);
+          setIsBookingModalOpen(false);
+          setCheckoutClientSecret(null);
+          setCheckoutSessionId(null);
+          fetchBookedSlots();
+          fetchMyBookings();
+          setIsCheckoutConfirming(false);
+          return;
+        }
+
+        // If Stripe payment status is still settling/propagating, retry with backoff
+        if (data?.message === 'Payment not completed' && attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+          continue;
+        }
+
+        // Definite business logic message from server (e.g. slot exception / manual reschedule needed)
+        setBookingError(data?.message || data?.error || 'Payment finished, but your booking needs manual review. Please text the studio.');
+        setIsCheckoutConfirming(false);
+        return;
+      } catch (err) {
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+          continue;
+        }
+        console.error('Checkout confirmation error:', err);
+        setBookingError('Payment finished, but we could not confirm the booking in-app. Please tap below to verify your booking status or text the studio.');
       }
-    } catch (err) {
-      setBookingError('Payment finished, but we could not confirm the booking in-app. Please text the studio.');
-    } finally {
-      setIsCheckoutConfirming(false);
     }
+    setIsCheckoutConfirming(false);
   };
+
+  useEffect(() => {
+    handleEmbeddedCheckoutCompleteRef.current = handleEmbeddedCheckoutComplete;
+  });
 
   const askAi = async () => {
     if (!aiPrompt) return;
@@ -1165,6 +1229,11 @@ export default function App() {
                       Bring Hair
                     </span>
                   )}
+                  {service.price === 0 && (
+                    <span className="px-2 py-1 rounded-md bg-[#ff0090]/15 text-[#ff0090] border border-[#ff0090]/30 uppercase tracking-wider text-[10px] font-bold">
+                      Pre-Approval Required
+                    </span>
+                  )}
                 </div>
               </motion.div>
             ))}
@@ -1269,6 +1338,9 @@ export default function App() {
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/50">
                               <span>~{formatDuration(s.duration)}</span>
                               {s.hair_included === false && <span className="text-amber-300">Bring hair</span>}
+                              {s.price === 0 && (
+                                <span className="text-amber-400 font-semibold">Message first</span>
+                              )}
                             </div>
                           </button>
                         ))}
@@ -1277,6 +1349,37 @@ export default function App() {
                       {/* Length + Color options shown once a service is selected */}
                       {selectedService && (
                         <div ref={lengthColorRef} className="space-y-5 pt-2 border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-300">
+
+                          {/* Pre-approval banner for custom/consultation styles */}
+                          {selectedServiceIsConsultation && (
+                            <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
+                              <div className="flex items-center gap-2">
+                                <MessageSquare size={18} className="text-amber-400 shrink-0" />
+                                <h5 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                                  Style Confirmation Required Before Booking
+                                </h5>
+                              </div>
+                              <p className="text-xs text-white/80 leading-relaxed">
+                                Custom and unlisted styles must be discussed and approved with the studio prior to requesting an appointment slot. Please text or call us with reference photos so we can verify if your desired look is doable and confirm the estimated time and price.
+                              </p>
+                              <div className="flex flex-wrap gap-2 pt-1">
+                                <a
+                                  href="sms:5550100000?body=Hi!%20I'd%20like%20to%20check%20if%20this%20custom%20style%20is%20doable:%20"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#ff0090] text-white text-xs font-bold hover:bg-[#ff1a9b] transition-all shadow-md"
+                                >
+                                  <MessageSquare size={14} />
+                                  Text Reference Photos
+                                </a>
+                                <a
+                                  href="tel:5550100000"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 text-white text-xs font-bold hover:bg-white/15 border border-white/10 transition-all"
+                                >
+                                  <Phone size={14} />
+                                  Call (555) 010-0000
+                                </a>
+                              </div>
+                            </div>
+                          )}
 
                           {/* Hair Length — only for applicable styles */}
                           {serviceSupportsHairLength(selectedService) && (
@@ -1624,43 +1727,76 @@ export default function App() {
                               <p className="text-[10px] text-white/40 mt-0.5">Payable upon arrival via {BALANCE_PAYMENT_METHODS}.</p>
                             </>
                           ) : (
-                            <div className="flex justify-between items-center py-2">
-                              <span className="text-sm font-bold text-[#ff0090]">Custom Consultation</span>
-                              <span className="text-xs text-white/40 italic">Deposit collected after service details are confirmed</span>
+                            <div className="space-y-4">
+                              <div className="flex justify-between items-center py-1">
+                                <span className="text-sm font-bold text-[#ff0090]">Custom Consultation</span>
+                                <span className="text-xs text-amber-300 font-semibold uppercase tracking-wider">Pre-Approval Required</span>
+                              </div>
+
+                              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                                <div className="flex items-center gap-2 text-amber-300 font-bold text-xs uppercase tracking-wider">
+                                  <AlertTriangle size={15} className="shrink-0" />
+                                  <span>Must Confirm With Studio First</span>
+                                </div>
+                                <p className="text-xs text-white/80 leading-relaxed">
+                                  Before requesting a custom style, you must text or call the studio at <a href="tel:5550100000" className="text-amber-300 underline font-semibold">(555) 010-0000</a> with photos of what you're looking to get so we can confirm it is doable and provide an accurate quote.
+                                </p>
+                              </div>
+
+                              <div>
+                                <label className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
+                                  Style Description / Reference Details <span className="text-white/30 text-[10px] lowercase font-normal">(optional)</span>
+                                </label>
+                                <textarea
+                                  value={customStyleNotes}
+                                  onChange={(e) => setCustomStyleNotes(e.target.value)}
+                                  data-testid="booking-custom-style-notes"
+                                  rows={2}
+                                  className="w-full p-3 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-xs text-white resize-none placeholder:text-white/30"
+                                  placeholder="e.g. 4 stitch braids with zigzag design, sent photos via text"
+                                />
+                              </div>
+
+                              <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-black/40 border border-amber-500/30 hover:border-amber-500/50 cursor-pointer transition-colors">
+                                <input
+                                  type="checkbox"
+                                  checked={customStyleConfirmed}
+                                  onChange={(e) => setCustomStyleConfirmed(e.target.checked)}
+                                  data-testid="booking-custom-style-confirmed"
+                                  className="mt-0.5 h-4 w-4 rounded border-amber-500/40 bg-black accent-[#ff0090] shrink-0"
+                                />
+                                <span className="text-xs text-white/85 leading-relaxed">
+                                  I confirm that I have messaged or contacted Black Diamond Braids at <strong className="text-amber-300">(555) 010-0000</strong> with photos of what I want to get, and confirmed that this style is doable.
+                                </span>
+                              </label>
                             </div>
                           )}
                         </div>
                         {/* ADDED: Non-refundable deposit disclaimer — clearly shown before payment */}
-                        <div className="flex items-start gap-2 pt-2 border-t border-white/5">
-                          <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
-                          <p className="text-[11px] text-amber-400/80 leading-relaxed">
-                            {selectedServiceIsConsultation ? (
-                              <>
-                                <span className="font-bold text-amber-400">Consultation Request:</span> No deposit is collected until the studio confirms your final service details.
-                              </>
-                            ) : (
-                              <>
+                        {!selectedServiceIsConsultation && (
+                          <>
+                            <div className="flex items-start gap-2 pt-2 border-t border-white/5">
+                              <Shield size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                              <p className="text-[11px] text-amber-400/80 leading-relaxed">
                                 <span className="font-bold text-amber-400">Deposit Policy:</span> The {DEPOSIT_POLICY_LABEL} ({DEPOSIT_DISPLAY} charged today) is{' '}
                                 <span className="font-bold">non-refundable under all circumstances</span>. By proceeding, you acknowledge and agree
                                 to this policy. Please ensure your selected date and time are correct before booking.
                                 The remaining balance is due at your appointment and may be paid by {BALANCE_PAYMENT_METHODS}.
-                              </>
-                            )}
-                          </p>
-                        </div>
-                        {!selectedServiceIsConsultation && (
-                          <label className="flex items-start gap-3 p-3 rounded-2xl bg-black/40 border border-white/10 cursor-pointer hover:border-[#ff0090]/40 transition-colors">
-                            <input
-                              type="checkbox"
-                              checked={depositPolicyAccepted}
-                              onChange={(e) => setDepositPolicyAccepted(e.target.checked)}
-                              data-testid="booking-deposit-policy"
-                              className="mt-0.5 h-4 w-4 rounded border-white/20 bg-black accent-[#ff0090] shrink-0"
-                            />
-                            <span className="text-xs text-white/75 leading-relaxed">
-                              I have read and agree to the non-refundable deposit policy.
-                            </span>
-                          </label>
+                              </p>
+                            </div>
+                            <label className="flex items-start gap-3 p-3 rounded-2xl bg-black/40 border border-white/10 cursor-pointer hover:border-[#ff0090]/40 transition-colors">
+                              <input
+                                type="checkbox"
+                                checked={depositPolicyAccepted}
+                                onChange={(e) => setDepositPolicyAccepted(e.target.checked)}
+                                data-testid="booking-deposit-policy"
+                                className="mt-0.5 h-4 w-4 rounded border-white/20 bg-black accent-[#ff0090] shrink-0"
+                              />
+                              <span className="text-xs text-white/75 leading-relaxed">
+                                I have read and agree to the non-refundable deposit policy.
+                              </span>
+                            </label>
+                          </>
                         )}
                       </div>
 
@@ -1673,7 +1809,14 @@ export default function App() {
 
                       <button
                         onClick={handleBooking}
-                        disabled={isBookingLoading || !customerName.trim() || !customerEmail.trim() || !customerPhone.trim() || (!selectedServiceIsConsultation && !depositPolicyAccepted)}
+                        disabled={
+                          isBookingLoading ||
+                          !customerName.trim() ||
+                          !customerEmail.trim() ||
+                          !customerPhone.trim() ||
+                          (!selectedServiceIsConsultation && !depositPolicyAccepted) ||
+                          (selectedServiceIsConsultation && !customStyleConfirmed)
+                        }
                         data-testid="booking-submit"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg hover:shadow-[#ff0090]/40"
                       >
@@ -1715,8 +1858,25 @@ export default function App() {
                       </div>
 
                       {bookingError && (
-                        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium">
-                          {bookingError}
+                        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium space-y-3">
+                          <p>{bookingError}</p>
+                          {checkoutSessionId && (
+                            <button
+                              type="button"
+                              onClick={() => handleEmbeddedCheckoutComplete()}
+                              disabled={isCheckoutConfirming}
+                              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-500 to-rose-500 text-white font-semibold text-xs tracking-wider uppercase hover:opacity-95 transition-opacity disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-pink-500/20"
+                            >
+                              {isCheckoutConfirming ? (
+                                <>
+                                  <div className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                                  Verifying Booking Status...
+                                </>
+                              ) : (
+                                'Verify Booking Status'
+                              )}
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -2689,7 +2849,7 @@ export default function App() {
               </h3>
               <p className="text-white/60 mb-8 leading-relaxed">
                 {successMode === 'requested'
-                  ? "We've received your consultation request and will contact you shortly to confirm the final details."
+                  ? "We've received your consultation request! If you haven't already messaged photos of your desired style to (555) 010-0000, please do so now so we can verify feasibility and confirm your slot."
                   : `Your deposit was received: ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today). Your appointment is confirmed, deposits are non-refundable, and the remaining balance may be paid by ${BALANCE_PAYMENT_METHODS}.`}
               </p>
               {successBooking && (

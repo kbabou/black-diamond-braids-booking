@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import {
+  beforeEachTest,
   chooseBookingDate,
   chooseTime,
   completeBookingFlow,
@@ -8,13 +9,10 @@ import {
   loginAs,
   openAccountModal,
   openBookingModal,
-  resetTestData,
 } from './helpers';
 
 test.beforeEach(async ({ request, page }) => {
-  await resetTestData(request);
-  await page.goto('/');
-  await page.waitForLoadState('networkidle');
+  await beforeEachTest(request, page);
 });
 
 test('authenticated booking is linked to the customer account', async ({ page }) => {

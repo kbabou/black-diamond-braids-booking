@@ -155,3 +155,8 @@ test('business hours normalization rejects malformed schedules', () => {
   assert.equal(valid?.[1].latest_start, '16:00');
   assert.equal(invalid, null);
 });
+
+test('consultation services are price-compatible with zero deposit and preserve zero balance due', () => {
+  assert.equal(isServicePriceCompatibleWithDeposit(0), true);
+  assert.equal(calculateBalanceDueCents(0), 0);
+});

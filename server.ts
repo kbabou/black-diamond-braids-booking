@@ -44,6 +44,14 @@ if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder("ipv4first");
 }
 
+process.on("uncaughtException", (err) => {
+  console.error("[CRASH PREVENTED] uncaughtException:", err);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[CRASH PREVENTED] unhandledRejection:", reason);
+});
+
 if (process.env.NODE_ENV !== "production") {
   dotenv.config({ path: ".env.local", override: true });
 }
@@ -316,6 +324,15 @@ try { db.exec("ALTER TABLE services ADD COLUMN hair_included INTEGER NOT NULL DE
 try { db.exec("ALTER TABLE services ADD COLUMN prep_instructions TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE services ADD COLUMN active INTEGER NOT NULL DEFAULT 1"); } catch (e) {}
 
+// Ensure Custom / Other Style service has clear pre-approval instructions
+try {
+  db.prepare(`
+    UPDATE services 
+    SET description = 'Have a custom look in mind? You MUST message or call us at (555) 010-0000 with reference photos BEFORE booking so we can confirm feasibility and quote your style.'
+    WHERE name = 'Custom / Other Style' AND (description LIKE '%Don''t see your style%' OR description LIKE '%Final price determined after consultation%')
+  `).run();
+} catch (e) {}
+
 // Blocked slots table — admin can block times for phone/walk-in bookings
 try {
   db.exec(`CREATE TABLE IF NOT EXISTS blocked_slots (
@@ -508,7 +525,7 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Custom / Other Style",
-    "Don't see your style? Book this slot and we'll discuss your look! Final price determined after consultation.",
+    "Have a custom look in mind? You MUST message or call us at (555) 010-0000 with reference photos BEFORE booking so we can confirm feasibility and quote your style.",
     0, 240, "Custom"
   );
 }
@@ -556,6 +573,10 @@ try {
   const minLeadExists = db.prepare("SELECT key FROM settings WHERE key = 'min_lead_time_hours'").get();
   if (!minLeadExists) {
     db.prepare("INSERT INTO settings (key, value) VALUES ('min_lead_time_hours', ?)").run(process.env.E2E_TEST_MODE === "1" ? "0" : "12");
+  }
+  const reviewUrlExists = db.prepare("SELECT key FROM settings WHERE key = 'google_review_url'").get();
+  if (!reviewUrlExists) {
+    db.prepare("INSERT INTO settings (key, value) VALUES ('google_review_url', 'https://share.google/pAb7PmMZubbsdE29Q')").run();
   }
 } catch (e) {}
 
@@ -791,6 +812,10 @@ const gmailTransporter = (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWO
 
 // Helper: send an email via Gmail (primary) or Resend (fallback)
 async function sendEmail({ to, subject, html }: { to: string; subject: string; html: string }) {
+  if (E2E_TEST_MODE || process.env.NODE_ENV === "test") {
+    console.log(`[Email] (Test mode suppressed) To: ${to} | Subject: ${subject}`);
+    return;
+  }
   // Try Gmail first — works for any recipient, completely free
   if (gmailTransporter) {
     await gmailTransporter.sendMail({
@@ -1099,18 +1124,21 @@ async function sendConfirmationEmail(booking: {
   balanceDueCents?: number;
   servicePriceCents?: number;
   hasBoho?: boolean;
+  customStyleNotes?: string | null;
 }) {
-  console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
-  if (!gmailTransporter && !resend) {
-    console.log("[Email] No email provider configured. Set GMAIL_USER + GMAIL_APP_PASSWORD (free) or RESEND_API_KEY.");
-    return;
-  }
+  try {
+    console.log(`[Email] Preparing confirmation email for ${booking.customerEmail}...`);
+    if (!gmailTransporter && !resend) {
+      console.log("[Email] No email provider configured. Set GMAIL_USER + GMAIL_APP_PASSWORD (free) or RESEND_API_KEY.");
+      return;
+    }
 
   const safeName    = sanitizeString(booking.customerName, 100);
   const safeService = sanitizeString(booking.serviceName, 100);
   const safePhone   = booking.customerPhone ? sanitizeString(booking.customerPhone, 20) : 'Not provided';
   const safeLength  = booking.hairLength || null;
   const safeColor   = booking.hairColor || null;
+  const safeNotes   = booking.customStyleNotes ? sanitizeString(booking.customStyleNotes, 500) : null;
   const heading = booking.isPending ? 'Consultation Request Received' : 'Booking Confirmed!';
   const intro = booking.isPending
     ? `We received your request for <strong>Black Diamond Braids & Weaves</strong>. We'll review the style details and confirm the appointment shortly.`
@@ -1148,6 +1176,7 @@ async function sendConfirmationEmail(booking: {
         ${safeLength ? `<p style="margin: 6px 0;"><strong>📏 Hair Length:</strong> ${safeLength}</p>` : ''}
         ${safeColor ? `<p style="margin: 6px 0;"><strong>🎨 Hair Color:</strong> ${safeColor}</p>` : ''}
         ${booking.hasBoho ? `<p style="margin: 6px 0;"><strong>✨ Add-on:</strong> Boho Curls (+$20.00)</p>` : ''}
+        ${safeNotes ? `<p style="margin: 6px 0;"><strong>📝 Style Notes / Desired Look:</strong> ${safeNotes}</p>` : ''}
         <p style="margin: 6px 0;"><strong>📍 Location:</strong> 123 Example St, Marietta, GA 30067<br/>
           <span style="font-size: 12px; color: #888;">(Private home-based studio — full arrival instructions below)</span>
         </p>
@@ -1164,7 +1193,12 @@ async function sendConfirmationEmail(booking: {
       </div>
 
       ${booking.isTBD ? `
-        <p style="color: #666; font-style: italic;">📝 Since you selected a custom style, we will reach out to you soon to discuss the details, final price, and appointment confirmation.</p>
+        <div style="background: #fff8e1; padding: 14px 18px; border-radius: 10px; margin: 20px 0; border-left: 4px solid #f57f17;">
+          <p style="margin: 0; color: #b78103; font-weight: bold;">💬 Custom Style Review Notice</p>
+          <p style="margin: 6px 0 0 0; color: #555; font-size: 13px; line-height: 1.5;">
+            Your custom style request is currently pending review. Please make sure you have texted reference photos of your desired look to <strong>(555) 010-0000</strong> so we can confirm feasibility, determine exact duration, and finalize your pricing. Custom appointments remain tentative until confirmed by the studio.
+          </p>
+        </div>
       ` : `
         <p>✅ Your <strong>${DEPOSIT_POLICY_LABEL}</strong> has been received. Your card was charged <strong>${DEPOSIT_DISPLAY}</strong>, and this deposit is <strong>non-refundable under all circumstances</strong>.${formattedBalance ? ` Your remaining balance of <strong style="color: #ff0090; font-size: 15px;">${formattedBalance}</strong> is due at your appointment and may be paid by <strong>${BALANCE_PAYMENT_METHODS}</strong>.` : ` The remaining balance is due at your appointment and may be paid by <strong>${BALANCE_PAYMENT_METHODS}</strong>.`}</p>
       `}
@@ -1206,15 +1240,23 @@ async function sendConfirmationEmail(booking: {
         ${safeLength ? `<p style="margin: 6px 0;"><strong>Hair Length:</strong> ${safeLength}</p>` : ''}
         ${safeColor ? `<p style="margin: 6px 0;"><strong>Hair Color:</strong> ${safeColor}</p>` : ''}
         ${booking.hasBoho ? `<p style="margin: 6px 0;"><strong>✨ Add-on:</strong> Boho Curls (+$20.00)</p>` : ''}
+        ${safeNotes ? `<p style="margin: 6px 0;"><strong>📝 Client's Style Description:</strong> ${safeNotes}</p>` : ''}
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${booking.isTBD ? 'No deposit collected yet (consultation request)' : `${DEPOSIT_DISPLAY} received - non-refundable`}</p>
         ${!booking.isTBD && formattedTotal ? `<p style="margin: 6px 0;"><strong>Total Service Price:</strong> ${formattedTotal}</p>` : ''}
         ${!booking.isTBD && formattedBalance ? `<p style="margin: 6px 0;"><strong>Remaining Balance to Collect:</strong> <strong style="color: #ff0090;">${formattedBalance}</strong> (via ${BALANCE_PAYMENT_METHODS})</p>` : ''}
+        ${booking.isTBD ? `
+          <div style="margin-top: 12px; padding: 10px; background: #fff3e0; border-radius: 6px; border: 1px solid #ffe0b2;">
+            <strong style="color: #b78103;">⚠️ Action Needed (Custom Style):</strong>
+            <p style="margin: 4px 0 0 0; font-size: 12px; color: #555;">
+              Verify that you received reference photos from this client (Phone: <strong>${safePhone}</strong>). Confirm style feasibility, set final price, and update status in the admin dashboard.
+            </p>
+          </div>
+        ` : ''}
       </div>
       <p style="font-size: 12px; color: #999;">This is an automated notification from your Black Diamond Braids booking system.</p>
     </div>
   `;
 
-  try {
     // Send both emails concurrently via Gmail (free) or Resend (fallback)
     await Promise.all([
       sendEmail({
@@ -1232,7 +1274,7 @@ async function sendConfirmationEmail(booking: {
     ]);
     console.log(`[Email] ✓ Confirmation sent to ${booking.customerEmail} + studio`);
   } catch (error) {
-    console.error(`[Email] Failed to send emails:`, error);
+    console.error(`[Email] Failed to send confirmation email:`, error);
   }
 }
 
@@ -1420,6 +1462,108 @@ function getReminderHtml(booking: any, reminderLabel: string) {
   `;
 }
 
+const DEFAULT_GOOGLE_REVIEW_URL = 'https://share.google/pAb7PmMZubbsdE29Q';
+
+function getGoogleReviewUrl(): string {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'google_review_url'").get() as any;
+    if (row?.value) {
+      try {
+        return JSON.parse(row.value);
+      } catch {
+        return row.value;
+      }
+    }
+  } catch {}
+  return DEFAULT_GOOGLE_REVIEW_URL;
+}
+
+function getReviewRequestHtml(booking: any, reviewUrl?: string) {
+  const targetUrl = reviewUrl || getGoogleReviewUrl();
+  const safeName = sanitizeString(booking.customer_name || booking.customerName || '', 100);
+  const safeService = sanitizeString(booking.service_name || booking.serviceName || booking.service_name_snapshot || 'your style', 120);
+
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; border: 1px solid #eaeaea; border-radius: 16px; background: #ffffff; color: #1a1a1a;">
+      <div style="text-align: center; margin-bottom: 28px;">
+        <h1 style="color: #ff0090; margin: 0; font-size: 26px; font-weight: 700;">How Was Your Experience? ✨</h1>
+        <p style="color: #666666; margin-top: 8px; font-size: 15px;">Black Diamond Braids & Weaves</p>
+      </div>
+
+      <p style="font-size: 16px; line-height: 1.6; margin: 16px 0;">Hi <strong>${safeName}</strong>,</p>
+
+      <p style="font-size: 15px; line-height: 1.6; color: #333333; margin: 16px 0;">
+        Thank you so much for choosing <strong>Black Diamond Braids & Weaves</strong> for your <strong>${safeService}</strong>! We hope you are loving your new look and feeling confident and gorgeous.
+      </p>
+
+      <p style="font-size: 15px; line-height: 1.6; color: #333333; margin: 16px 0;">
+        As a boutique studio, your voice and support mean the world to us. If you enjoyed your time with us and love your hair, could you take 30 seconds to leave us a <strong>5-star Google review</strong>?
+      </p>
+
+      <div style="text-align: center; margin: 36px 0;">
+        <a href="${targetUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: linear-gradient(135deg, #ff0090 0%, #d8007a 100%); color: #ffffff; padding: 16px 32px; border-radius: 9999px; text-decoration: none; font-weight: 700; font-size: 16px; box-shadow: 0 4px 14px rgba(255, 0, 144, 0.35); letter-spacing: 0.2px;">
+          ⭐ Leave Us a 5-Star Review
+        </a>
+      </div>
+
+      <div style="background: #fafafa; border-radius: 12px; padding: 20px; margin: 28px 0; text-align: center; border: 1px solid #f0f0f0;">
+        <div style="color: #f59e0b; font-size: 22px; margin-bottom: 6px; letter-spacing: 2px;">★★★★★</div>
+        <p style="margin: 0; font-size: 13px; color: #666666; line-height: 1.5;">
+          Your review helps other clients discover our work and helps our studio grow. Thank you for your continued support!
+        </p>
+      </div>
+
+      <p style="font-size: 14px; line-height: 1.6; color: #555555; margin-top: 24px;">
+        Have questions or want care advice for your braids? Call or text us anytime at <strong>(555) 010-0000</strong>.
+      </p>
+
+      <hr style="border: 0; border-top: 1px solid #eeeeee; margin: 30px 0 20px 0;" />
+      <p style="font-size: 12px; color: #999999; text-align: center; margin: 0;">
+        Black Diamond Braids & Weaves · 123 Example St, Marietta, GA 30067
+      </p>
+    </div>
+  `;
+}
+
+function scheduleReviewRequestJob(
+  bookingId: number | string,
+  booking: any,
+  options?: { delayHours?: number; immediate?: boolean }
+) {
+  const customerEmail = booking.customer_email || booking.customerEmail;
+  if (!isValidEmail(customerEmail)) return;
+
+  const existingJob = db.prepare(`
+    SELECT id, status FROM notification_jobs
+    WHERE booking_id = ? AND notification_type = 'review_request'
+    AND status IN ('pending', 'sent')
+    LIMIT 1
+  `).get(bookingId);
+
+  if (existingJob) return;
+
+  let scheduledAt: number;
+  if (options?.immediate) {
+    scheduledAt = Date.now();
+  } else {
+    const appointmentTime = new Date(booking.booking_date || booking.date).getTime();
+    if (!Number.isFinite(appointmentTime)) return;
+    const durationMins = Number(booking.duration || 60);
+    const delayHours = typeof options?.delayHours === 'number' ? options.delayHours : 24;
+    // 24 hours after completion
+    scheduledAt = appointmentTime + (durationMins * 60 * 1000) + (delayHours * 60 * 60 * 1000);
+  }
+
+  enqueueNotificationJob({
+    bookingId,
+    notificationType: 'review_request',
+    recipientEmail: customerEmail,
+    subject: 'How was your experience with Black Diamond Braids? ✨',
+    html: getReviewRequestHtml(booking),
+    scheduledFor: new Date(scheduledAt).toISOString(),
+  });
+}
+
 function scheduleReminderJobs(bookingId: number | string, booking: any) {
   const appointmentTime = new Date(booking.booking_date || booking.date).getTime();
   if (!Number.isFinite(appointmentTime)) return;
@@ -1442,21 +1586,26 @@ function scheduleReminderJobs(bookingId: number | string, booking: any) {
       scheduledFor: new Date(scheduledAt).toISOString(),
     });
   }
+
+  // Schedule automated Google Review request for 24 hours after service completion
+  scheduleReviewRequestJob(bookingId, booking);
 }
 
 function autoCompletePastBookings() {
   const candidates = db.prepare(`
-    SELECT id, booking_date
-    FROM bookings
-    WHERE status = 'confirmed'
-    AND COALESCE(booking_type, 'appointment') = 'appointment'
-    AND strftime('%s', booking_date) IS NOT NULL
-    AND CAST(strftime('%s', booking_date) AS INTEGER) <= CAST(strftime('%s', 'now', '-24 hours') AS INTEGER)
-  `).all() as Array<{ id: number; booking_date: string }>;
+    SELECT b.*,
+           COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name
+    FROM bookings b
+    LEFT JOIN services s ON s.id = b.service_id
+    WHERE b.status = 'confirmed'
+    AND COALESCE(b.booking_type, 'appointment') = 'appointment'
+    AND strftime('%s', b.booking_date) IS NOT NULL
+    AND CAST(strftime('%s', b.booking_date) AS INTEGER) <= CAST(strftime('%s', 'now', '-24 hours') AS INTEGER)
+  `).all() as any[];
 
   if (candidates.length === 0) return 0;
 
-  const completeBooking = db.transaction((rows: Array<{ id: number; booking_date: string }>) => {
+  const completeBooking = db.transaction((rows: any[]) => {
     for (const booking of rows) {
       db.prepare(`
         UPDATE bookings
@@ -1470,6 +1619,8 @@ function autoCompletePastBookings() {
         eventType: 'booking_auto_completed',
         message: 'Booking automatically marked completed 24 hours after the appointment start time.',
       });
+      // Ensure Google Review request is scheduled for completed appointment
+      scheduleReviewRequestJob(booking.id, booking);
     }
   });
 
@@ -1490,6 +1641,15 @@ async function processNotificationJobs() {
   `).all() as any[];
 
   for (const job of jobs) {
+    if (job.booking_id) {
+      const booking = db.prepare("SELECT status FROM bookings WHERE id = ?").get(job.booking_id) as any;
+      // Do not send notifications (especially review requests) to cancelled or no-show bookings
+      if (!booking || ['cancelled', 'no_show', 'declined'].includes(booking.status)) {
+        db.prepare("UPDATE notification_jobs SET status = 'cancelled' WHERE id = ?").run(job.id);
+        continue;
+      }
+    }
+
     try {
       await sendEmail({ to: job.recipient_email, subject: job.subject, html: job.html });
       db.prepare(`
@@ -2347,10 +2507,17 @@ app.post("/api/admin/settings", authenticateAdmin, (req, res) => {
   if (!key || typeof key !== 'string') return res.status(400).json({ error: "Setting key required" });
 
   // ADDED: Whitelist allowed setting keys
-  const allowedKeys = ['business_hours', 'buffer_minutes', 'cancellation_window_hours', 'reschedule_window_hours', 'min_lead_time_hours'];
+  const allowedKeys = ['business_hours', 'buffer_minutes', 'cancellation_window_hours', 'reschedule_window_hours', 'min_lead_time_hours', 'google_review_url'];
   if (!allowedKeys.includes(key)) return res.status(400).json({ error: "Invalid setting key" });
 
   let normalizedValue: any = value;
+
+  if (key === 'google_review_url') {
+    if (typeof value !== 'string' || !value.trim().startsWith('http')) {
+      return res.status(400).json({ error: "Google review URL must be a valid web link starting with http:// or https://" });
+    }
+    normalizedValue = sanitizeString(value.trim(), 500);
+  }
 
   if (key === 'business_hours') {
     normalizedValue = normalizeBusinessHours(value);
@@ -2442,7 +2609,8 @@ app.get("/api/admin/bookings", authenticateAdmin, (req, res) => {
       b.*,
       COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name,
       COALESCE(b.service_price_snapshot, s.price, 0) as service_price,
-      CASE WHEN b.manage_token IS NOT NULL THEN '/manage?token=' || b.manage_token ELSE NULL END as manage_url
+      CASE WHEN b.manage_token IS NOT NULL THEN '/manage?token=' || b.manage_token ELSE NULL END as manage_url,
+      (SELECT status FROM notification_jobs WHERE booking_id = b.id AND notification_type = 'review_request' ORDER BY id DESC LIMIT 1) as review_request_status
     FROM bookings b
     LEFT JOIN services s ON b.service_id = s.id
     ORDER BY b.booking_date DESC
@@ -2505,10 +2673,54 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
     if (nextBookingType === 'appointment' && status === 'confirmed' && booking.booking_type === 'request') {
       scheduleReminderJobs(booking.id, booking);
     }
+    if (status === 'completed' && oldStatus !== 'completed') {
+      scheduleReviewRequestJob(booking.id, booking);
+    }
     io.emit("booking:updated");
   }
 
   res.json({ success: true });
+});
+
+app.post("/api/admin/bookings/:id/send-review-request", authenticateAdmin, async (req, res) => {
+  const booking = db.prepare(`
+    SELECT
+      b.*,
+      COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name
+    FROM bookings b
+    LEFT JOIN services s ON b.service_id = s.id
+    WHERE b.id = ?
+  `).get(req.params.id) as any;
+
+  if (!booking) return res.status(404).json({ error: "Booking not found" });
+  if (['cancelled', 'no_show', 'declined'].includes(booking.status)) {
+    return res.status(400).json({ error: "Cannot send review request to cancelled or no-show bookings." });
+  }
+
+  const reviewUrl = getGoogleReviewUrl();
+  const html = getReviewRequestHtml(booking, reviewUrl);
+  const subject = 'How was your experience with Black Diamond Braids? ✨';
+
+  try {
+    await sendEmail({ to: booking.customer_email, subject, html });
+
+    db.prepare(`
+      INSERT INTO notification_jobs (booking_id, notification_type, recipient_email, subject, html, scheduled_for, status, sent_at, attempts)
+      VALUES (?, 'review_request', ?, ?, ?, CURRENT_TIMESTAMP, 'sent', CURRENT_TIMESTAMP, 1)
+    `).run(booking.id, booking.customer_email.toLowerCase(), subject, html);
+
+    recordBookingEvent({
+      bookingId: booking.id,
+      actorType: 'admin',
+      eventType: 'review_request_sent',
+      message: 'Admin manually sent Google review request email to customer.',
+    });
+
+    res.json({ success: true, message: `Review request sent to ${booking.customer_email}` });
+  } catch (err: any) {
+    console.error("[Email] Failed to send manual review request:", err);
+    res.status(500).json({ error: err?.message || "Failed to send review email." });
+  }
 });
 
 app.get("/api/admin/payments", authenticateAdmin, (_req, res) => {
@@ -2771,7 +2983,20 @@ function insertPaymentTransaction({
 }
 
 app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, res) => {
-  const { serviceId, customerName, customerEmail, customerPhone, date, hairLength, hairColor, hasBoho: rawHasBoho, intakeResponses, depositPolicyAccepted } = req.body;
+  const {
+    serviceId,
+    customerName,
+    customerEmail,
+    customerPhone,
+    date,
+    hairLength,
+    hairColor,
+    hasBoho: rawHasBoho,
+    intakeResponses,
+    depositPolicyAccepted,
+    customStyleConfirmed,
+    customStyleNotes,
+  } = req.body;
   const parsedServiceId = Number(serviceId);
   const safeCustomerName = sanitizeString(customerName, 120);
   const requestedEmail = sanitizeString(customerEmail, 254).toLowerCase();
@@ -2845,6 +3070,20 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
     return res.status(400).json({ error: "Please agree to the non-refundable deposit policy before booking." });
   }
 
+  if (bookingIsConsultationRequest && customStyleConfirmed !== true) {
+    return res.status(400).json({
+      error: "Custom styles require prior confirmation with the studio. Please message or call us at (555) 010-0000 with reference photos and confirm before booking.",
+    });
+  }
+
+  const safeCustomStyleNotes = sanitizeString(customStyleNotes || '', 500) || null;
+  if (bookingIsConsultationRequest && safeCustomStyleNotes) {
+    normalizedIntakeResponses = {
+      ...normalizedIntakeResponses,
+      custom_style_notes: safeCustomStyleNotes,
+    };
+  }
+
   if (bookingIsConsultationRequest) {
     try {
       const checkAndInsert = db.transaction(() => {
@@ -2872,7 +3111,9 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
           bookingId: inserted.id,
           actorType: 'customer',
           eventType: 'booking_request_created',
-          message: 'Consultation request created without blocking confirmed inventory.',
+          message: safeCustomStyleNotes
+            ? `Consultation request created. Style notes: ${safeCustomStyleNotes}`
+            : 'Consultation request created with customer pre-confirmation acknowledgment.',
         });
         return inserted;
       });
@@ -2891,7 +3132,8 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         hairColor: safeHairColor || undefined,
         hasBoho,
         manageToken: inserted.manageToken,
-      });
+        customStyleNotes: safeCustomStyleNotes,
+      }).catch((err) => console.error('[Email] Confirmation send error:', err));
 
       io.emit("booking:updated");
       return res.json({ success: true, url: `${APP_URL}/?booking=requested`, manageUrl: `${APP_URL}/manage?token=${inserted.manageToken}` });
@@ -2982,7 +3224,7 @@ app.post("/api/create-checkout-session", rateLimit(60 * 1000, 10), async (req, r
         balanceDueCents,
         servicePriceCents: effectiveServicePrice,
         manageToken: inserted.manageToken,
-      });
+      }).catch((err) => console.error('[Email] Confirmation send error:', err));
 
       io.emit("booking:updated");
 
@@ -3333,7 +3575,7 @@ function finalizePaidCheckoutSession(session: Stripe.Checkout.Session) {
       balanceDueCents,
       servicePriceCents,
       manageToken: inserted.manageToken,
-    });
+    }).catch((err) => console.error('[Email] Confirmation send error:', err));
 
     io.emit("booking:updated");
     return {

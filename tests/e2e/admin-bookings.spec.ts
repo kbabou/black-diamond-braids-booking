@@ -1,18 +1,16 @@
 import { expect, test } from '@playwright/test';
 
 import {
+  beforeEachTest,
   completeBookingFlow,
   getNextBookableDate,
   loginAs,
   openAccountModal,
   openAdminPanel,
-  resetTestData,
 } from './helpers';
 
 test.beforeEach(async ({ request, page }) => {
-  await resetTestData(request);
-  await page.goto('/');
-  await page.waitForLoadState('networkidle');
+  await beforeEachTest(request, page);
 });
 
 test('admin sees a new booking and customer reflects admin status updates', async ({ page }) => {

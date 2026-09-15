@@ -7,13 +7,11 @@ import {
   fillBookingDetails,
   getNextBookableDate,
   openBookingModal,
-  resetTestData,
+  beforeEachTest,
 } from './helpers';
 
 test.beforeEach(async ({ request, page }) => {
-  await resetTestData(request);
-  await page.goto('/');
-  await page.waitForLoadState('networkidle');
+  await beforeEachTest(request, page);
 });
 
 test('guest can book a standard paid service through the full booking modal', async ({ page }) => {

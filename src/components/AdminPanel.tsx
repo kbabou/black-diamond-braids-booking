@@ -15,7 +15,8 @@ import {
   Check,
   AlertCircle,
   ChevronRight,
-  ChevronDown
+  ChevronDown,
+  Star
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { io } from 'socket.io-client';
@@ -37,6 +38,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [gallery, setGallery] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
   const [localBusinessHours, setLocalBusinessHours] = useState<any>(null);
+  const [localGoogleReviewUrl, setLocalGoogleReviewUrl] = useState<string>('');
+  const [sendingReviewId, setSendingReviewId] = useState<number | null>(null);
+  const [reviewActionFeedback, setReviewActionFeedback] = useState<{ id: number; message: string; success: boolean } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editingService, setEditingService] = useState<any>(null);
@@ -91,6 +95,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
         if (data.business_hours) {
           setLocalBusinessHours(data.business_hours);
         }
+        setLocalGoogleReviewUrl(data.google_review_url || 'https://share.google/pAb7PmMZubbsdE29Q');
       }
       // Fetch blocked slots
       const blRes = await fetch('/api/admin/blocked-slots');
@@ -117,6 +122,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
       }
     } catch (err) {
       alert("Failed to update booking");
+    }
+  };
+
+  const handleSendReviewRequest = async (bookingId: number) => {
+    setSendingReviewId(bookingId);
+    setReviewActionFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/bookings/${bookingId}/send-review-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setReviewActionFeedback({ id: bookingId, message: 'Review email sent!', success: true });
+        fetchData();
+        setTimeout(() => setReviewActionFeedback(null), 4000);
+      } else {
+        setReviewActionFeedback({ id: bookingId, message: data.error || 'Failed to send', success: false });
+      }
+    } catch (err) {
+      setReviewActionFeedback({ id: bookingId, message: 'Network error sending review request', success: false });
+    } finally {
+      setSendingReviewId(null);
     }
   };
 
@@ -423,6 +451,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           {booking.hair_color && (
                             <p className="text-xs text-white/50 truncate">🎨 Color: {booking.hair_color}</p>
                           )}
+                          {(() => {
+                            try {
+                              const responses = typeof booking.intake_responses === 'string'
+                                ? JSON.parse(booking.intake_responses)
+                                : booking.intake_responses;
+                              if (responses?.custom_style_notes) {
+                                return (
+                                  <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2 mt-2">
+                                    <strong className="font-semibold">Style Reference Note:</strong> {responses.custom_style_notes}
+                                  </p>
+                                );
+                              }
+                            } catch (e) {}
+                            return null;
+                          })()}
                           <div className="flex flex-wrap gap-3 mt-2">
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
                               <Scissors size={10} /> {booking.service_name}
@@ -505,7 +548,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-3 sm:shrink-0">
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 sm:shrink-0">
                         <select
                           value={booking.status}
                           onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
@@ -520,6 +563,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           <option value="no_show">No Show</option>
                           <option value="declined">Declined</option>
                         </select>
+
+                        {booking.status === 'completed' && (
+                          <div className="flex items-center gap-2">
+                            {booking.review_request_status === 'sent' ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
+                                <Star size={11} className="fill-emerald-400" /> Review Sent
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleSendReviewRequest(booking.id)}
+                                disabled={sendingReviewId === booking.id}
+                                title={booking.review_request_status === 'pending' ? 'Scheduled to send automatically 24h after appointment. Click to send now.' : 'Send review request email now'}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#ff0090] bg-[#ff0090]/10 hover:bg-[#ff0090]/20 px-2.5 py-1 rounded-lg border border-[#ff0090]/20 transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                <Star size={11} /> {sendingReviewId === booking.id ? 'Sending...' : (booking.review_request_status === 'pending' ? 'Send Review Now' : 'Send Review Link')}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {reviewActionFeedback && reviewActionFeedback.id === booking.id && (
+                          <span className={cn("text-[10px] font-medium", reviewActionFeedback.success ? "text-emerald-400" : "text-rose-400")}>
+                            {reviewActionFeedback.message}
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1054,6 +1121,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                     <p className="text-xs text-white/35 leading-relaxed mt-4">
                       Deposits remain non-refundable even when customers cancel or reschedule. These windows only control what customers can do online.
                     </p>
+                  </div>
+
+                  {/* Google Review Request Link */}
+                  <div className="p-8 rounded-[32px] bg-white/5 border border-white/5">
+                    <h4 className="text-lg font-bold mb-2 flex items-center gap-2">
+                      <Star size={20} className="text-[#ff0090]" />
+                      Google Review Request Link
+                    </h4>
+                    <p className="text-sm text-white/40 mb-4">
+                      This link is automatically included in follow-up emails sent to clients 24 hours after their completed service, inviting them to leave a 5-star Google review.
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <input
+                        type="url"
+                        value={localGoogleReviewUrl}
+                        onChange={e => setLocalGoogleReviewUrl(e.target.value)}
+                        placeholder="https://share.google/..."
+                        className="flex-1 bg-black border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-[#ff0090]"
+                      />
+                      <button
+                        onClick={() => handleUpdateSettings('google_review_url', localGoogleReviewUrl)}
+                        disabled={isSaving}
+                        className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-pink-500 to-rose-500 text-white font-semibold text-xs tracking-wider uppercase hover:opacity-95 transition-opacity disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shrink-0"
+                      >
+                        {isSaving ? 'Saving...' : 'Save Review Link'}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Block Calendar Slots */}
