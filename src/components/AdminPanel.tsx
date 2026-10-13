@@ -476,6 +476,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
                               ⏱ {booking.duration >= 60 ? `${Math.floor(booking.duration / 60)}h${booking.duration % 60 ? ` ${booking.duration % 60}m` : ''}` : `${booking.duration}m`}
                             </span>
+                            {booking.reschedule_count > 0 && (
+                              <span className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                                Rescheduled ({booking.reschedule_count}x)
+                              </span>
+                            )}
                           </div>
                           {/* Extend time for this specific appointment */}
                           {booking.status !== 'cancelled' && (
@@ -1109,7 +1114,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                               type="number"
                               min={0}
                               max={720}
-                              value={settings[item.key] || 24}
+                              value={settings[item.key] ?? (item.key === 'reschedule_window_hours' ? 48 : 24)}
                               onChange={e => handleUpdateSettings(item.key, Number(e.target.value))}
                               className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 pr-12 text-sm text-white outline-none focus:border-[#ff0090]"
                             />

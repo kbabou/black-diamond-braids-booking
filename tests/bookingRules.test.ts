@@ -17,6 +17,11 @@ import {
   normalizeHairLengthSelection,
   serviceSupportsHairLength,
   isCustomStyleService,
+  MAX_RESCHEDULES_PER_BOOKING,
+  DEFAULT_RESCHEDULE_WINDOW_HOURS,
+  LATE_ARRIVAL_GRACE_MINUTES,
+  canRescheduleBooking,
+  isWithinRescheduleWindow,
 } from '../src/shared/bookingRules';
 
 test('hair length rules only apply to eligible services', () => {
@@ -169,4 +174,64 @@ test('isCustomStyleService detects custom styles regardless of price ($50 or $0)
   assert.equal(isCustomStyleService({ name: 'Special Request', price: 10000, requires_quote: 1 }), true);
   assert.equal(isCustomStyleService({ name: '2 Stitch Cornrows', price: 5000, category: 'Cornrows' }), false);
 });
+
+test('salon late arrival grace period is exactly 15 minutes', () => {
+  assert.equal(LATE_ARRIVAL_GRACE_MINUTES, 15);
+});
+
+test('canRescheduleBooking permits 1 reschedule and denies subsequent reschedules with forfeit deposit policy', () => {
+  const freshBooking = {
+    status: 'confirmed',
+    booking_type: 'appointment',
+    reschedule_count: 0,
+  };
+  const canRescheduleFirst = canRescheduleBooking(freshBooking);
+  assert.equal(canRescheduleFirst.allowed, true);
+
+  const alreadyRescheduledBooking = {
+    status: 'confirmed',
+    booking_type: 'appointment',
+    reschedule_count: 1,
+  };
+  const canRescheduleSecond = canRescheduleBooking(alreadyRescheduledBooking);
+  assert.equal(canRescheduleSecond.allowed, false);
+  assert.match(canRescheduleSecond.reason || '', /already been rescheduled once/i);
+  assert.match(canRescheduleSecond.reason || '', /forfeiting the deposit/i);
+
+  const unconfirmedBooking = {
+    status: 'pending',
+    booking_type: 'request',
+    reschedule_count: 0,
+  };
+  const canRescheduleUnconfirmed = canRescheduleBooking(unconfirmedBooking);
+  assert.equal(canRescheduleUnconfirmed.allowed, false);
+
+  const cancelledBooking = {
+    status: 'cancelled',
+    booking_type: 'appointment',
+    reschedule_count: 0,
+  };
+  assert.equal(canRescheduleBooking(cancelledBooking).allowed, false);
+});
+
+test('isWithinRescheduleWindow enforces 48-hour cutoff', () => {
+  const now = new Date('2026-10-15T12:00:00Z').getTime();
+
+  // 50 hours in future -> allowed
+  const fiftyHoursAway = new Date(now + 50 * 60 * 60 * 1000).toISOString();
+  assert.equal(isWithinRescheduleWindow(fiftyHoursAway, DEFAULT_RESCHEDULE_WINDOW_HOURS, now), true);
+
+  // 48 hours in future -> allowed (boundary)
+  const exactly48HoursAway = new Date(now + 48 * 60 * 60 * 1000).toISOString();
+  assert.equal(isWithinRescheduleWindow(exactly48HoursAway, DEFAULT_RESCHEDULE_WINDOW_HOURS, now), true);
+
+  // 47 hours in future -> denied
+  const fortySevenHoursAway = new Date(now + 47 * 60 * 60 * 1000).toISOString();
+  assert.equal(isWithinRescheduleWindow(fortySevenHoursAway, DEFAULT_RESCHEDULE_WINDOW_HOURS, now), false);
+
+  // 12 hours in future -> denied
+  const twelveHoursAway = new Date(now + 12 * 60 * 60 * 1000).toISOString();
+  assert.equal(isWithinRescheduleWindow(twelveHoursAway, DEFAULT_RESCHEDULE_WINDOW_HOURS, now), false);
+});
+
 

@@ -318,6 +318,7 @@ try { db.exec("ALTER TABLE bookings ADD COLUMN cancel_reason TEXT"); } catch (e)
 try { db.exec("ALTER TABLE bookings ADD COLUMN rescheduled_from_booking_id INTEGER"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN updated_at TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE bookings ADD COLUMN has_boho INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
+try { db.exec("ALTER TABLE bookings ADD COLUMN reschedule_count INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
 try { db.exec("ALTER TABLE booking_attempts ADD COLUMN has_boho INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
 
 try { db.exec("ALTER TABLE services ADD COLUMN requires_quote INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
@@ -567,9 +568,11 @@ try {
   if (!cancellationWindowExists) {
     db.prepare("INSERT INTO settings (key, value) VALUES ('cancellation_window_hours', ?)").run(process.env.E2E_TEST_MODE === "1" ? "0" : "24");
   }
-  const rescheduleWindowExists = db.prepare("SELECT key FROM settings WHERE key = 'reschedule_window_hours'").get();
-  if (!rescheduleWindowExists) {
-    db.prepare("INSERT INTO settings (key, value) VALUES ('reschedule_window_hours', ?)").run(process.env.E2E_TEST_MODE === "1" ? "0" : "24");
+  const rescheduleWindowRow = db.prepare("SELECT key, value FROM settings WHERE key = 'reschedule_window_hours'").get() as any;
+  if (!rescheduleWindowRow) {
+    db.prepare("INSERT INTO settings (key, value) VALUES ('reschedule_window_hours', ?)").run(process.env.E2E_TEST_MODE === "1" ? "0" : "48");
+  } else if (process.env.E2E_TEST_MODE !== "1" && rescheduleWindowRow.value === "24") {
+    db.prepare("UPDATE settings SET value = '48' WHERE key = 'reschedule_window_hours'").run();
   }
   const minLeadExists = db.prepare("SELECT key FROM settings WHERE key = 'min_lead_time_hours'").get();
   if (!minLeadExists) {
@@ -1110,7 +1113,7 @@ function setAuthCookie(res: any, token: string) {
 // Email
 // ──────────────────────────────────────────────────
 // UPDATED: Sends TWO emails — one to the customer, one to the studio inbox.
-// Added: phone number, tangle-free notice, 20-min grace period, non-refundable notice.
+// Added: phone number, tangle-free notice, 15-min grace period, non-refundable notice.
 async function sendConfirmationEmail(booking: {
   customerName: string;
   customerEmail: string;
@@ -1213,7 +1216,7 @@ async function sendConfirmationEmail(booking: {
       <div style="background: #fff8e1; padding: 16px; border-radius: 10px; margin: 20px 0; border: 1px solid #ffe082;">
         <h3 style="margin: 0 0 10px 0; color: #f57f17;">📋 Please Read Before Your Appointment</h3>
         <ul style="margin: 0; padding-left: 20px; color: #555; line-height: 1.8;">
-          <li><strong>Grace period:</strong> There is a <strong>20-minute grace period</strong> for late arrivals. After 20 minutes, your appointment may be cancelled and your deposit will be forfeited.</li>
+          <li><strong>Grace period:</strong> There is a <strong>15-minute grace period</strong> for late arrivals. After 15 minutes, your appointment may be cancelled and your deposit will be forfeited.</li>
           <li><strong>Deposit policy:</strong> Your ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is <strong>non-refundable</strong> under all circumstances.</li>
           <li><strong>Remaining balance:</strong> ${formattedBalance ? `<strong style="color: #111;">${formattedBalance}</strong> due at your appointment by <strong>${BALANCE_PAYMENT_METHODS}</strong>.` : `Due at your appointment by <strong>${BALANCE_PAYMENT_METHODS}</strong>.`}</li>
         </ul>
@@ -1333,6 +1336,121 @@ async function sendCancellationEmail(booking: {
     console.error(`[Email] Failed to send cancellation emails:`, error);
   }
 }
+
+// ──────────────────────────────────────────────────
+// Reschedule Email
+// ──────────────────────────────────────────────────
+async function sendRescheduleEmail(booking: {
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string;
+  serviceName: string;
+  oldDate: string;
+  newDate: string;
+  manageToken?: string;
+  rescheduleCount?: number;
+}) {
+  try {
+    console.log(`[Email] Preparing reschedule email for ${booking.customerEmail}...`);
+    if (!gmailTransporter && !resend) {
+      console.log("[Email] No email provider configured.");
+      return;
+    }
+
+    const safeName = sanitizeString(booking.customerName, 100);
+    const safeService = sanitizeString(booking.serviceName, 100);
+    const safePhone = booking.customerPhone ? sanitizeString(booking.customerPhone, 20) : 'Not provided';
+    const oldFormattedDate = new Date(booking.oldDate).toLocaleString('en-US', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', hour12: true, timeZone: SALON_TIMEZONE
+    });
+    const newFormattedDate = new Date(booking.newDate).toLocaleString('en-US', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', hour12: true, timeZone: SALON_TIMEZONE
+    });
+    const manageUrl = booking.manageToken ? `${APP_URL}/manage?token=${encodeURIComponent(booking.manageToken)}` : null;
+
+    const customerHtml = `
+      <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+          <h1 style="color: #ff0090; margin: 0; font-size: 28px;">🗓️ Appointment Rescheduled</h1>
+          <p style="color: #666; margin-top: 6px;">Black Diamond Braids & Weaves</p>
+        </div>
+
+        <p>Hi ${safeName},</p>
+        <p>Your appointment has been successfully rescheduled. Here are your updated appointment details:</p>
+
+        <div style="background: #fdf2f8; border: 1px solid #fbcfe8; border-radius: 10px; padding: 18px; margin: 20px 0;">
+          <p style="margin: 6px 0;"><strong>💇 Service:</strong> ${safeService}</p>
+          <p style="margin: 6px 0; color: #888;"><strong>Previous Time:</strong> <strike>${oldFormattedDate} (ET)</strike></p>
+          <p style="margin: 8px 0 6px 0; font-size: 16px; color: #111;">
+            <strong>✨ New Time:</strong> <span style="color: #ff0090; font-weight: bold;">${newFormattedDate} (ET)</span>
+          </p>
+          <p style="margin: 6px 0;"><strong>📍 Location:</strong> 123 Example St, Marietta, GA 30067<br/>
+            <span style="font-size: 12px; color: #888;">(Private home-based studio)</span>
+          </p>
+        </div>
+
+        <div style="background: #fff8e1; padding: 16px; border-radius: 10px; margin: 20px 0; border: 1px solid #ffe082;">
+          <h3 style="margin: 0 0 10px 0; color: #f57f17;">📋 Important Policy Reminders</h3>
+          <ul style="margin: 0; padding-left: 20px; color: #555; line-height: 1.8;">
+            <li><strong>Grace period:</strong> There is a <strong>15-minute grace period</strong> for late arrivals. After 15 minutes, your appointment may be cancelled and your deposit will be forfeited.</li>
+            <li><strong>One Reschedule Limit:</strong> You have used your <strong>1 allowed courtesy reschedule</strong> for this deposit. Any additional reschedule request will forfeit your deposit, and a new appointment must be booked.</li>
+            <li><strong>Non-refundable deposit:</strong> Deposits remain strictly non-refundable under all circumstances.</li>
+          </ul>
+        </div>
+
+        ${manageUrl ? `
+          <div style="text-align: center; margin: 24px 0;">
+            <a href="${manageUrl}" style="background-color: #ff0090; color: white; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">View / Manage Appointment</a>
+          </div>
+        ` : ''}
+
+        <p>Questions? Call or text us at <strong>(555) 010-0000</strong> or email <a href="mailto:studio@example.com">studio@example.com</a></p>
+
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 30px 0;" />
+        <p style="font-size: 12px; color: #999; text-align: center;">
+          Black Diamond Braids & Weaves · 123 Example St, Marietta, GA 30067
+        </p>
+      </div>
+    `;
+
+    const adminHtml = `
+      <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px;">
+        <h2 style="color: #ff0090;">🗓️ Booking Rescheduled!</h2>
+        <div style="background: #f9f9f9; padding: 16px; border-radius: 10px; margin: 16px 0;">
+          <p style="margin: 6px 0;"><strong>Client:</strong> ${safeName}</p>
+          <p style="margin: 6px 0;"><strong>Email:</strong> ${booking.customerEmail}</p>
+          <p style="margin: 6px 0;"><strong>Phone:</strong> ${safePhone}</p>
+          <p style="margin: 6px 0;"><strong>Service:</strong> ${safeService}</p>
+          <p style="margin: 6px 0; color: #888;"><strong>Previous Time:</strong> <strike>${oldFormattedDate} (ET)</strike></p>
+          <p style="margin: 6px 0;"><strong>New Date & Time:</strong> <strong style="color: #ff0090;">${newFormattedDate} (ET)</strong></p>
+          <p style="margin: 6px 0;"><strong>Reschedule Count:</strong> ${booking.rescheduleCount || 1} of 1 allowed</p>
+          <p style="margin: 6px 0; color: #d97706; font-size: 13px;"><strong>Policy Note:</strong> Customer has utilized their 1 grace reschedule. Deposit remains non-refundable.</p>
+        </div>
+        <p style="font-size: 12px; color: #999;">This is an automated notification from your Black Diamond Braids booking system.</p>
+      </div>
+    `;
+
+    await Promise.all([
+      sendEmail({
+        to: booking.customerEmail,
+        subject: `🗓️ Appointment Rescheduled – Black Diamond Braids`,
+        html: customerHtml,
+      }),
+      sendEmail({
+        to: STUDIO_EMAIL,
+        subject: `🗓️ Rescheduled: ${safeName} – ${safeService} to ${newFormattedDate}`,
+        html: adminHtml,
+      }),
+    ]);
+    console.log(`[Email] ✓ Reschedule email sent to ${booking.customerEmail} + studio`);
+  } catch (error) {
+    console.error(`[Email] Failed to send reschedule email:`, error);
+  }
+}
+
+
 
 // ──────────────────────────────────────────────────
 // Slot availability — IMPROVED: also checks temporary holds
@@ -1457,7 +1575,7 @@ function getReminderHtml(booking: any, reminderLabel: string) {
         <p style="margin: 6px 0;"><strong>Deposit:</strong> ${DEPOSIT_POLICY_LABEL} (${DEPOSIT_DISPLAY} charged today) is non-refundable under all circumstances.</p>
         <p style="margin: 6px 0;"><strong>Remaining balance:</strong> ${balanceDisplay}.</p>
       </div>
-      <p>Please arrive on time and ready for your appointment.</p>
+      <p>Please arrive on time and ready for your appointment (15-minute grace period applies).</p>
       <p>Questions? Call or text <strong>(555) 010-0000</strong>.</p>
     </div>
   `;
@@ -2017,10 +2135,17 @@ app.post("/api/bookings/reschedule", authenticate, (req: any, res) => {
   if (booking.status !== 'confirmed' && booking.status !== 'pending') return res.status(400).json({ error: "Only active bookings can be rescheduled" });
   if (booking.booking_type !== 'appointment') return res.status(400).json({ error: "Requests must be confirmed by the studio before rescheduling." });
 
+  if ((booking.reschedule_count || 0) >= 1) {
+    return res.status(400).json({
+      error: "This appointment has already been rescheduled once. Per salon policy, clients are allowed one grace reschedule. Further changes require forfeiting the deposit and booking a new appointment."
+    });
+  }
+
   const appointmentTime = new Date(booking.booking_date).getTime();
-  const rescheduleWindowMs = getNumericSetting('reschedule_window_hours', 24) * 60 * 60 * 1000;
+  const rescheduleWindowHours = getNumericSetting('reschedule_window_hours', 48);
+  const rescheduleWindowMs = rescheduleWindowHours * 60 * 60 * 1000;
   if (appointmentTime - Date.now() < rescheduleWindowMs) {
-    return res.status(400).json({ error: `Online rescheduling closes ${getNumericSetting('reschedule_window_hours', 24)} hours before your appointment. Please text the studio. Deposits remain non-refundable.` });
+    return res.status(400).json({ error: `Online rescheduling closes ${rescheduleWindowHours} hours before your appointment. Please text the studio. Deposits remain non-refundable.` });
   }
   if (new Date(date).getTime() <= Date.now()) return res.status(400).json({ error: "New appointment time must be in the future" });
   if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id, allowBufferAfterBusinessHours: true })) {
@@ -2028,11 +2153,12 @@ app.post("/api/bookings/reschedule", authenticate, (req: any, res) => {
   }
 
   const oldDate = booking.booking_date;
+  const newRescheduleCount = (booking.reschedule_count || 0) + 1;
   db.prepare(`
     UPDATE bookings
-    SET booking_date = ?, updated_at = CURRENT_TIMESTAMP
+    SET booking_date = ?, reschedule_count = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(date, booking.id);
+  `).run(date, newRescheduleCount, booking.id);
   db.prepare("UPDATE notification_jobs SET status = 'cancelled' WHERE booking_id = ? AND status = 'pending'").run(booking.id);
   scheduleReminderJobs(booking.id, { ...booking, booking_date: date });
   recordBookingEvent({
@@ -2040,10 +2166,23 @@ app.post("/api/bookings/reschedule", authenticate, (req: any, res) => {
     actorType: 'customer',
     eventType: 'booking_rescheduled',
     message: 'Customer rescheduled booking. Original deposit carried forward and remains non-refundable.',
-    metadata: { oldDate, newDate: date },
+    metadata: { oldDate, newDate: date, rescheduleCount: newRescheduleCount },
   });
+
+  const service = db.prepare("SELECT name FROM services WHERE id = ?").get(booking.service_id) as any;
+  sendRescheduleEmail({
+    customerName: booking.customer_name,
+    customerEmail: booking.customer_email,
+    customerPhone: booking.customer_phone,
+    serviceName: booking.service_name_snapshot || service?.name || 'Braiding Service',
+    oldDate,
+    newDate: date,
+    manageToken: booking.manage_token,
+    rescheduleCount: newRescheduleCount,
+  }).catch((err) => console.error('[Email] Failed to send reschedule email:', err));
+
   io.emit("booking:updated");
-  res.json({ success: true });
+  res.json({ success: true, booking_date: date, reschedule_count: newRescheduleCount });
 });
 
 app.post("/api/manage-booking/:token/reschedule", (req, res) => {
@@ -2057,8 +2196,14 @@ app.post("/api/manage-booking/:token/reschedule", (req, res) => {
   if (booking.status !== 'confirmed' && booking.status !== 'pending') return res.status(400).json({ error: "Only active bookings can be rescheduled" });
   if (booking.booking_type !== 'appointment') return res.status(400).json({ error: "Requests must be confirmed by the studio before rescheduling." });
 
+  if ((booking.reschedule_count || 0) >= 1) {
+    return res.status(400).json({
+      error: "This appointment has already been rescheduled once. Per salon policy, clients are allowed one grace reschedule. Further changes require forfeiting the deposit and booking a new appointment."
+    });
+  }
+
   const appointmentTime = new Date(booking.booking_date).getTime();
-  const rescheduleWindowHours = getNumericSetting('reschedule_window_hours', 24);
+  const rescheduleWindowHours = getNumericSetting('reschedule_window_hours', 48);
   const rescheduleWindowMs = rescheduleWindowHours * 60 * 60 * 1000;
   if (appointmentTime - Date.now() < rescheduleWindowMs) {
     return res.status(400).json({ error: `Online rescheduling closes ${rescheduleWindowHours} hours before your appointment. Please text the studio. Deposits remain non-refundable.` });
@@ -2069,11 +2214,12 @@ app.post("/api/manage-booking/:token/reschedule", (req, res) => {
   }
 
   const oldDate = booking.booking_date;
+  const newRescheduleCount = (booking.reschedule_count || 0) + 1;
   db.prepare(`
     UPDATE bookings
-    SET booking_date = ?, updated_at = CURRENT_TIMESTAMP
+    SET booking_date = ?, reschedule_count = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(date, booking.id);
+  `).run(date, newRescheduleCount, booking.id);
   db.prepare("UPDATE notification_jobs SET status = 'cancelled' WHERE booking_id = ? AND status = 'pending'").run(booking.id);
   scheduleReminderJobs(booking.id, { ...booking, booking_date: date });
   recordBookingEvent({
@@ -2081,10 +2227,23 @@ app.post("/api/manage-booking/:token/reschedule", (req, res) => {
     actorType: 'manage_link',
     eventType: 'booking_rescheduled',
     message: 'Customer rescheduled booking from manage link. Original deposit carried forward and remains non-refundable.',
-    metadata: { oldDate, newDate: date },
+    metadata: { oldDate, newDate: date, rescheduleCount: newRescheduleCount },
   });
+
+  const service = db.prepare("SELECT name FROM services WHERE id = ?").get(booking.service_id) as any;
+  sendRescheduleEmail({
+    customerName: booking.customer_name,
+    customerEmail: booking.customer_email,
+    customerPhone: booking.customer_phone,
+    serviceName: booking.service_name_snapshot || service?.name || 'Braiding Service',
+    oldDate,
+    newDate: date,
+    manageToken: booking.manage_token,
+    rescheduleCount: newRescheduleCount,
+  }).catch((err) => console.error('[Email] Failed to send reschedule email:', err));
+
   io.emit("booking:updated");
-  res.json({ success: true, booking_date: date });
+  res.json({ success: true, booking_date: date, reschedule_count: newRescheduleCount });
 });
 
 app.post("/api/admin/bookings/:id/reschedule", authenticateAdmin, (req, res) => {
@@ -2117,11 +2276,12 @@ app.post("/api/admin/bookings/:id/reschedule", authenticateAdmin, (req, res) => 
   }
 
   const oldDate = booking.booking_date;
+  const newRescheduleCount = (booking.reschedule_count || 0) + 1;
   db.prepare(`
     UPDATE bookings
-    SET booking_date = ?, updated_at = CURRENT_TIMESTAMP
+    SET booking_date = ?, reschedule_count = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(date, booking.id);
+  `).run(date, newRescheduleCount, booking.id);
   db.prepare("UPDATE notification_jobs SET status = 'cancelled' WHERE booking_id = ? AND status = 'pending'").run(booking.id);
   scheduleReminderJobs(booking.id, { ...booking, booking_date: date });
   recordBookingEvent({
@@ -2129,10 +2289,22 @@ app.post("/api/admin/bookings/:id/reschedule", authenticateAdmin, (req, res) => 
     actorType: 'admin',
     eventType: 'booking_rescheduled',
     message: 'Admin rescheduled booking.',
-    metadata: { oldDate, newDate: date },
+    metadata: { oldDate, newDate: date, rescheduleCount: newRescheduleCount },
   });
+
+  sendRescheduleEmail({
+    customerName: booking.customer_name,
+    customerEmail: booking.customer_email,
+    customerPhone: booking.customer_phone,
+    serviceName: booking.service_name,
+    oldDate,
+    newDate: date,
+    manageToken: booking.manage_token,
+    rescheduleCount: newRescheduleCount,
+  }).catch((err) => console.error('[Email] Failed to send reschedule email:', err));
+
   io.emit("booking:updated");
-  res.json({ success: true, booking_date: date });
+  res.json({ success: true, booking_date: date, reschedule_count: newRescheduleCount });
 });
 
 app.get("/api/manage-booking/:token", (req, res) => {
@@ -2156,6 +2328,7 @@ app.get("/api/manage-booking/:token", (req, res) => {
       b.manage_token,
       b.hair_length,
       b.hair_color,
+      b.reschedule_count,
       b.intake_responses,
       b.prep_instructions_snapshot,
       COALESCE(b.service_name_snapshot, s.name, 'Service removed') as service_name,

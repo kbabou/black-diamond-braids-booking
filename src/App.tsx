@@ -470,7 +470,11 @@ export default function App() {
         setManageRescheduleError(data.error || 'Could not reschedule appointment.');
         return;
       }
-      setManageBooking({ ...manageBooking, booking_date: data.booking_date || nextDate.toISOString() });
+      setManageBooking({
+        ...manageBooking,
+        booking_date: data.booking_date || nextDate.toISOString(),
+        reschedule_count: data.reschedule_count ?? ((manageBooking.reschedule_count || 0) + 1),
+      });
       setManageRescheduleDate(null);
       setManageRescheduleTime(null);
       fetchBookedSlots();
@@ -1676,7 +1680,7 @@ export default function App() {
                         <ul className="text-xs text-white/60 space-y-1.5 list-none">
                           <li className="flex items-start gap-2">
                             <span className="text-amber-400 shrink-0">⏱</span>
-                            <span><strong className="text-white">20-min grace period:</strong> After 20 minutes late, your appointment may be cancelled and your deposit forfeited.</span>
+                            <span><strong className="text-white">15-min grace period:</strong> After 15 minutes late, your appointment may be cancelled and your deposit forfeited.</span>
                           </li>
                         </ul>
                       </div>
@@ -2739,77 +2743,106 @@ export default function App() {
                   {manageBooking.status !== 'cancelled' && manageBooking.status !== 'completed' && manageBooking.booking_type === 'appointment' && (
                     <div className="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-3">
                       <div>
-                        <p className="text-xs font-bold uppercase tracking-widest text-white/40">Reschedule Appointment</p>
-                        <p className="text-xs text-white/50 mt-1">
-                          Your deposit stays on this booking and remains non-refundable. Choose a new time that fits the full {formatDuration(manageBooking.duration)} service plus studio buffer.
-                        </p>
-                      </div>
-                      <DatePicker
-                        selected={manageRescheduleDate}
-                        onChange={(date) => {
-                          setManageRescheduleDate(date);
-                          setManageRescheduleTime(null);
-                          setManageRescheduleError('');
-                        }}
-                        minDate={new Date()}
-                        dateFormat="MMMM d, yyyy"
-                        placeholderText="Choose a new date"
-                        filterDate={(date) => {
-                          const dayConfig = settings?.business_hours?.[date.getDay()];
-                          return dayConfig ? dayConfig.active : true;
-                        }}
-                        className="w-full rounded-xl bg-black border border-white/10 px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
-                      />
-                      {manageRescheduleDate && (
-                        <div className="grid grid-cols-3 gap-2">
-                          {manageTimeSlots.map((time) => {
-                            const slotStart = parseSlotToDate(manageRescheduleDate, time).getTime();
-                            const slotEnd = slotStart + (Number(manageBooking.duration) + bufferMinutes) * 60 * 1000;
-                            const isBooked = bookedSlots.some((slot) => {
-                              if (Number(slot.id) === Number(manageBooking.id)) return false;
-                              const existingStart = new Date(slot.booking_date).getTime();
-                              const existingEnd = existingStart + (Number(slot.duration) + bufferMinutes) * 60 * 1000;
-                              return slotStart < existingEnd && slotEnd > existingStart;
-                            });
-
-                            return (
-                              <button
-                                key={time}
-                                type="button"
-                                disabled={isBooked}
-                                onClick={() => {
-                                  setManageRescheduleTime(time);
-                                  setManageRescheduleError('');
-                                }}
-                                className={cn(
-                                  "py-2 px-2 rounded-xl border text-[11px] font-bold transition-all",
-                                  manageRescheduleTime === time
-                                    ? "bg-[#ff0090] border-[#ff0090] text-white"
-                                    : isBooked
-                                      ? "border-white/5 bg-white/5 text-white/20 cursor-not-allowed"
-                                      : "border-white/10 bg-white/5 text-white/70 hover:border-[#ff0090]/50"
-                                )}
-                              >
-                                {time}
-                              </button>
-                            );
-                          })}
-                          {manageTimeSlots.length === 0 && (
-                            <p className="col-span-3 rounded-xl bg-white/5 p-3 text-xs text-white/50">No available online times for this date.</p>
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs font-bold uppercase tracking-widest text-white/40">Reschedule Appointment</p>
+                          {(manageBooking.reschedule_count || 0) > 0 && (
+                            <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                              Rescheduled (1 of 1 used)
+                            </span>
                           )}
                         </div>
+                        <p className="text-xs text-white/50 mt-1">
+                          Clients are permitted <strong>one courtesy reschedule</strong> up to <strong>48 hours</strong> before the appointment. If you have already used your grace reschedule, you must forfeit your deposit and book a new appointment.
+                        </p>
+                      </div>
+
+                      {(manageBooking.reschedule_count || 0) >= 1 ? (
+                        <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3.5 space-y-2 text-xs text-amber-300">
+                          <p className="font-semibold text-amber-200">Grace Reschedule Used</p>
+                          <p className="text-white/70">
+                            This appointment has already been rescheduled once. Per salon policy, clients are allowed one grace reschedule per deposit. Further changes require forfeiting the deposit and booking a new appointment.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsManageModalOpen(false);
+                              setIsBookingModalOpen(true);
+                            }}
+                            className="w-full mt-2 py-2.5 rounded-xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] transition-all text-xs"
+                          >
+                            Book New Appointment
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <DatePicker
+                            selected={manageRescheduleDate}
+                            onChange={(date) => {
+                              setManageRescheduleDate(date);
+                              setManageRescheduleTime(null);
+                              setManageRescheduleError('');
+                            }}
+                            minDate={new Date()}
+                            dateFormat="MMMM d, yyyy"
+                            placeholderText="Choose a new date"
+                            filterDate={(date) => {
+                              const dayConfig = settings?.business_hours?.[date.getDay()];
+                              return dayConfig ? dayConfig.active : true;
+                            }}
+                            className="w-full rounded-xl bg-black border border-white/10 px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
+                          />
+                          {manageRescheduleDate && (
+                            <div className="grid grid-cols-3 gap-2">
+                              {manageTimeSlots.map((time) => {
+                                const slotStart = parseSlotToDate(manageRescheduleDate, time).getTime();
+                                const slotEnd = slotStart + (Number(manageBooking.duration) + bufferMinutes) * 60 * 1000;
+                                const isBooked = bookedSlots.some((slot) => {
+                                  if (Number(slot.id) === Number(manageBooking.id)) return false;
+                                  const existingStart = new Date(slot.booking_date).getTime();
+                                  const existingEnd = existingStart + (Number(slot.duration) + bufferMinutes) * 60 * 1000;
+                                  return slotStart < existingEnd && slotEnd > existingStart;
+                                });
+
+                                return (
+                                  <button
+                                    key={time}
+                                    type="button"
+                                    disabled={isBooked}
+                                    onClick={() => {
+                                      setManageRescheduleTime(time);
+                                      setManageRescheduleError('');
+                                    }}
+                                    className={cn(
+                                      "py-2 px-2 rounded-xl border text-[11px] font-bold transition-all",
+                                      manageRescheduleTime === time
+                                        ? "bg-[#ff0090] border-[#ff0090] text-white"
+                                        : isBooked
+                                          ? "border-white/5 bg-white/5 text-white/20 cursor-not-allowed"
+                                          : "border-white/10 bg-white/5 text-white/70 hover:border-[#ff0090]/50"
+                                    )}
+                                  >
+                                    {time}
+                                  </button>
+                                );
+                              })}
+                              {manageTimeSlots.length === 0 && (
+                                <p className="col-span-3 rounded-xl bg-white/5 p-3 text-xs text-white/50">No available online times for this date.</p>
+                              )}
+                            </div>
+                          )}
+                          {manageRescheduleError && (
+                            <p className="rounded-xl bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-300">{manageRescheduleError}</p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={rescheduleManagedBooking}
+                            disabled={isManageRescheduling || !manageRescheduleDate || !manageRescheduleTime}
+                            className="w-full py-3 rounded-2xl border border-[#ff0090]/40 text-[#ff0090] font-bold hover:bg-[#ff0090]/10 transition-all disabled:opacity-40"
+                          >
+                            {isManageRescheduling ? 'Rescheduling...' : 'Reschedule Appointment'}
+                          </button>
+                        </>
                       )}
-                      {manageRescheduleError && (
-                        <p className="rounded-xl bg-red-500/10 border border-red-500/20 px-3 py-2 text-xs text-red-300">{manageRescheduleError}</p>
-                      )}
-                      <button
-                        type="button"
-                        onClick={rescheduleManagedBooking}
-                        disabled={isManageRescheduling || !manageRescheduleDate || !manageRescheduleTime}
-                        className="w-full py-3 rounded-2xl border border-[#ff0090]/40 text-[#ff0090] font-bold hover:bg-[#ff0090]/10 transition-all disabled:opacity-40"
-                      >
-                        {isManageRescheduling ? 'Rescheduling...' : 'Reschedule Appointment'}
-                      </button>
                     </div>
                   )}
                   {manageBooking.status !== 'cancelled' && manageBooking.status !== 'completed' && (

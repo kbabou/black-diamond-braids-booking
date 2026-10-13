@@ -299,3 +299,38 @@ export function isCustomStyleService(
   );
 }
 
+export const MAX_RESCHEDULES_PER_BOOKING = 1;
+export const DEFAULT_RESCHEDULE_WINDOW_HOURS = 48;
+export const LATE_ARRIVAL_GRACE_MINUTES = 15;
+
+export function canRescheduleBooking(booking: {
+  reschedule_count?: number | null;
+  status?: string | null;
+  booking_type?: string | null;
+} | null | undefined): { allowed: boolean; reason?: string } {
+  if (!booking) return { allowed: false, reason: "Booking not found" };
+  if (booking.status !== 'confirmed' && booking.status !== 'pending') {
+    return { allowed: false, reason: "Only active bookings can be rescheduled" };
+  }
+  if (booking.booking_type && booking.booking_type !== 'appointment') {
+    return { allowed: false, reason: "Requests must be confirmed by the studio before rescheduling." };
+  }
+  if ((booking.reschedule_count || 0) >= MAX_RESCHEDULES_PER_BOOKING) {
+    return {
+      allowed: false,
+      reason: "This appointment has already been rescheduled once. Per salon policy, clients are allowed one grace reschedule. Further changes require forfeiting the deposit and booking a new appointment."
+    };
+  }
+  return { allowed: true };
+}
+
+export function isWithinRescheduleWindow(
+  bookingDate: string | Date,
+  windowHours = DEFAULT_RESCHEDULE_WINDOW_HOURS,
+  now = Date.now()
+): boolean {
+  const appointmentTime = new Date(bookingDate).getTime();
+  if (!Number.isFinite(appointmentTime)) return false;
+  return appointmentTime - now >= windowHours * 60 * 60 * 1000;
+}
+
