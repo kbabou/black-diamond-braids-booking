@@ -27,12 +27,15 @@ import {
   getBohoExtraPriceCents,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
+  getHairLengthPricing,
   isServicePriceCompatibleWithDeposit,
   normalizeBusinessHours,
   normalizeHairLengthSelection,
   SALON_TIMEZONE,
   serviceSupportsBohoOption,
   serviceSupportsHairLength,
+  syncDescriptionApproxDuration,
+  syncDescriptionHairLengthPrices,
   isCustomStyleService,
 } from "./src/shared/bookingRules";
 
@@ -325,6 +328,7 @@ try { db.exec("ALTER TABLE services ADD COLUMN requires_quote INTEGER NOT NULL D
 try { db.exec("ALTER TABLE services ADD COLUMN hair_included INTEGER NOT NULL DEFAULT 1"); } catch (e) {}
 try { db.exec("ALTER TABLE services ADD COLUMN prep_instructions TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE services ADD COLUMN active INTEGER NOT NULL DEFAULT 1"); } catch (e) {}
+try { db.exec("ALTER TABLE services ADD COLUMN image_url TEXT"); } catch (e) {}
 
 // Ensure Custom / Other Style service has clear pre-approval instructions
 try {
@@ -364,7 +368,7 @@ try { db.exec("CREATE INDEX IF NOT EXISTS idx_blocked_customers_phone ON blocked
 // To reset services: delete salon.db locally, or run DELETE FROM services; in production console.
 const CROCHET_SERVICE = {
   name: "Crochet",
-  description: "Crochet style. Hair is not included - please bring your preferred crochet hair.",
+  description: "Low-tension crochet styles installed with clean parting and a natural finish. Hair NOT included — please bring your preferred crochet hair.",
   price: 12000,
   duration: 120,
   category: "Braids",
@@ -391,12 +395,12 @@ if (serviceCount.count === 0) {
     12000, 150, "Cornrows"
   );
   insert.run(
-    "10–15 Stitch Cornrows",
-    "10–15 stitch cornrows. Maximum detail and full-head coverage.",
+    "11–15 Stitch Cornrows",
+    "11–15 stitch cornrows. Maximum detail and full-head coverage.",
     15000, 180, "Cornrows"
   );
   insert.run(
-    "Alicia Keys Stitch",
+    "Alicia Keys Stitch (16-21)",
     "Alicia Keys inspired stitch cornrow style. Starting price — final price depends on size & pattern. Approx. 3h 20m session.",
     16500, 200, "Cornrows"
   );
@@ -417,67 +421,67 @@ if (serviceCount.count === 0) {
   );
 
   // ── KNOTLESS BRAIDS ───────────────────────────────────────
-  // Prices shown are starting (shoulder length). w = waist, b = bud (butt) length.
+  // Prices shown are starting (Mid Back length). w = waist, b = butt length.
   insert.run(
     "Jumbo Knotless Braids",
-    "Jumbo knotless braids — thick, bold, and tension-free. Starting price is waist length.",
-    15500, 240, "Knotless"
+    "Jumbo knotless braids — thick, bold, and tension-free. Starting at $150 | Waist (w): $180 | Butt (b): $210.",
+    15000, 240, "Knotless"
   );
   insert.run(
     "Large Knotless Braids",
-    "Large knotless braids. Starting price (shoulder) — price increases by length.",
-    17500, 270, "Knotless"
+    "Large knotless braids. Starting at $180 | Waist (w): $210 | Butt (b): $240.",
+    18000, 270, "Knotless"
   );
   insert.run(
     "Medium Knotless Braids",
-    "Medium knotless braids. Starting at $200 | Waist (w): $230 | Bud (b): $260.",
+    "Medium knotless braids. Starting at $200 | Waist (w): $230 | Butt (b): $260.",
     20000, 300, "Knotless"
   );
   insert.run(
     "Small/Medium Knotless Braids",
-    "Small/Medium knotless braids — a fuller, detailed look. Starting at $220 | Waist (w): $250 | Bud (b): $280.",
+    "Small/Medium knotless braids — a fuller, detailed look. Starting at $220 | Waist (w): $250 | Butt (b): $280.",
     22000, 330, "Knotless"
   );
   insert.run(
     "Small Knotless Braids",
-    "Small knotless braids for maximum fullness and length. Starting at $240 | Waist (w): $270 | Bud (b): $300.",
+    "Small knotless braids for maximum fullness and length. Starting at $240 | Waist (w): $270 | Butt (b): $300.",
     24000, 360, "Knotless"
   );
   insert.run(
     "Jumbo Boho Knotless",
-    "Jumbo boho knotless with gorgeous curly ends. Starting price is waist length.",
+    "Jumbo boho knotless with gorgeous curly ends. Starting at $165 | Waist (w): $195 | Butt (b): $225.",
     16500, 270, "Knotless"
   );
   insert.run(
     "Large Boho Knotless",
-    "Large boho knotless braids with curly boho ends. Starting price (shoulder) — price increases by length.",
-    18500, 300, "Knotless"
+    "Large boho knotless braids with curly boho ends. Starting at $200 | Waist (w): $230 | Butt (b): $260.",
+    20000, 300, "Knotless"
   );
   insert.run(
     "Medium Boho Knotless",
-    "Medium boho knotless braids. Starting at $220 | Waist (w): $250 | Bud (b): $280.",
+    "Medium boho knotless braids. Starting at $220 | Waist (w): $250 | Butt (b): $280.",
     22000, 360, "Knotless"
   );
   insert.run(
     "Small Boho Knotless",
-    "Small boho knotless braids — the most detailed boho style. Starting at $250 | Waist (w): $280 | Bud (b): $310.",
+    "Small boho knotless braids — the most detailed boho style. Starting at $250 | Waist (w): $280 | Butt (b): $320.",
     25000, 420, "Knotless"
   );
 
   // ── FULANI BRAIDS ─────────────────────────────────────────
   insert.run(
     "Medium Fulani Braids",
-    "Beautiful Fulani style braids with intricate patterns. Starting at $200 | Waist (w): $230 | Bud (b): $260.",
+    "Beautiful Fulani style braids with intricate patterns. Starting at $200 | Waist (w): $230 | Butt (b): $260.",
     20000, 300, "Fulani"
   );
   insert.run(
     "Boho Fulani Braids",
-    "Fulani braids with stunning boho curly ends. Starting at $220 | Waist (w): $250 | Bud (b): $280.",
+    "Fulani braids with stunning boho curly ends. Starting at $220 | Waist (w): $250 | Butt (b): $280.",
     22000, 330, "Fulani"
   );
   insert.run(
     "Small Fulani Braids",
-    "Small Fulani braids with fine detail. Starting at $220 | Waist (w): $250 | Bud (b): $280.",
+    "Small Fulani braids with fine detail. Starting at $220 | Waist (w): $250 | Butt (b): $280.",
     22000, 330, "Fulani"
   );
   // ── TWISTS ────────────────────────────────────────────────
@@ -488,7 +492,7 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Senegalese Twist",
-    "Classic Senegalese twists. Starting at $200 | Waist (w): $230 | Bud (b): $260.",
+    "Classic Senegalese twists. Starting at $200 | Waist (w): $230 | Butt (b): $260.",
     20000, 350, "Twists"
   );
   insert.run(
@@ -498,7 +502,7 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Boho Bob",
-    "Summer is a great time to try new hairstyles, like the easy-to-wear Boho Bob Knotless.",
+    "Chic, easy-to-wear shoulder-length Boho Bob knotless braids with soft curly ends. Braiding hair included; please bring your preferred boho curly hair.",
     20000, 300, "Braids"
   );
   insert.run(
@@ -510,12 +514,12 @@ if (serviceCount.count === 0) {
   );
   insert.run(
     "Miracle Knots",
-    "Miracle knots are a viral, DIY-friendly hair braiding technique used to create boho braids.",
+    "Signature Miracle Knots boho braids crafted with a soft, seamless root finish and flowing curly texture. Hair NOT included — please bring your preferred braiding and curly hair.",
     20000, 300, "Braids"
   );
   insert.run(
     "Medium Box Braids",
-    "Square-sectioned individual braids that deliver serious style and protection. Versatile, long-lasting style.",
+    "Square-sectioned individual braids that deliver serious style and protection. Versatile, long-lasting style. Starting at $200 | Waist (w): $230 | Butt (b): $260.",
     20000, 300, "Braids"
   );
 
@@ -596,11 +600,94 @@ function seedServiceOperationsData() {
     );
   }
 
-  const services = db.prepare("SELECT id, name, category, price, duration FROM services").all() as any[];
+  // One-time migration for legacy default base prices (only when still at old unedited defaults)
+  try {
+    db.prepare("UPDATE services SET price = 20000 WHERE name = 'Large Boho Knotless' AND price = 18500").run();
+    db.prepare("UPDATE services SET price = 18000 WHERE name = 'Large Knotless Braids' AND price = 17500").run();
+    db.prepare("UPDATE services SET price = 15000 WHERE name = 'Jumbo Knotless Braids' AND price = 15500").run();
+    db.prepare("UPDATE services SET price = 3000 WHERE (name = 'Custom / Other Style' OR LOWER(category) = 'custom') AND price = 5000").run();
+  } catch (e) {
+    console.error("[LEGACY PRICE MIGRATION ERROR]", e);
+  }
+
+  // Fix contradictory or missing service descriptions on existing DB rows
+  try {
+    db.prepare(`
+      UPDATE services
+      SET description = 'Jumbo knotless braids — thick, bold, and tension-free. Starting at $150 | Waist (w): $180 | Butt (b): $210.'
+      WHERE name = 'Jumbo Knotless Braids' AND description LIKE '%Starting price is waist length%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = 'Large knotless braids. Starting at $180 | Waist (w): $210 | Butt (b): $240.'
+      WHERE name = 'Large Knotless Braids' AND description LIKE '%Starting price (shoulder)%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = 'Jumbo boho knotless with gorgeous curly ends. Starting at $165 | Waist (w): $195 | Butt (b): $225.'
+      WHERE name = 'Jumbo Boho Knotless' AND description LIKE '%Starting price is waist length%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = 'Large boho knotless braids with curly boho ends. Starting at $200 | Waist (w): $230 | Butt (b): $260.'
+      WHERE name = 'Large Boho Knotless' AND description LIKE '%Starting price (shoulder)%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = 'Small boho knotless braids — the most detailed boho style. Starting at $250 | Waist (w): $280 | Butt (b): $320.'
+      WHERE name = 'Small Boho Knotless' AND description LIKE '%310%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = ?
+      WHERE name = 'Crochet' AND (description IS NULL OR TRIM(description) = '' OR description LIKE 'Crochet style.%')
+    `).run(CROCHET_SERVICE.description);
+    db.prepare(`
+      UPDATE services
+      SET name = '4–5 Stitch Braids',
+          category = 'Cornrows',
+          description = '4–5 clean stitch braids with crisp, neat parting and long-lasting hold.'
+      WHERE LOWER(name) LIKE '4%5 stitch%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = '11–15 stitch cornrows. Maximum detail and full-head coverage.'
+      WHERE name LIKE '11%15 Stitch Cornrows' AND description LIKE '10%15 stitch cornrows%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = REPLACE(description, 'Approx. 3h 20m session.', 'Approx. 3h 30m session.')
+      WHERE name LIKE 'Alicia Keys Stitch%' AND duration = 210 AND description LIKE '%3h 20m%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET name = 'Alicia Keys Stitch (16-21)'
+      WHERE name = 'Alicia Keys Stitch' OR name = 'Alicia Keys Stitch (16–21)'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = 'Chic, easy-to-wear shoulder-length Boho Bob knotless braids with soft curly ends. Braiding hair included; please bring your preferred boho curly hair.'
+      WHERE name = 'Boho Bob' AND description LIKE 'Summer is a great time%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = 'Signature Miracle Knots boho braids crafted with a soft, seamless root finish and flowing curly texture. Hair NOT included — please bring your preferred braiding and curly hair.'
+      WHERE name = 'Miracle Knots' AND description LIKE '%DIY-friendly%'
+    `).run();
+    db.prepare(`
+      UPDATE services
+      SET description = REPLACE(description, 'Bud (b):', 'Butt (b):')
+      WHERE description LIKE '%Bud (b):%'
+    `).run();
+  } catch (e) {
+    console.error("[DESCRIPTION MIGRATION ERROR]", e);
+  }
+
+  const services = db.prepare("SELECT id, name, category, price, duration, description FROM services").all() as any[];
   const servicesByName = new Map(services.map((service) => [String(service.name), service]));
 
-  db.prepare("UPDATE services SET requires_quote = 0 WHERE price > 0").run();
-  db.prepare("UPDATE services SET requires_quote = 1 WHERE price = 0").run();
+  db.prepare("UPDATE services SET requires_quote = 0 WHERE price > 0 AND LOWER(name) NOT LIKE '%custom%'").run();
+  db.prepare("UPDATE services SET requires_quote = 1 WHERE price = 0 OR LOWER(name) LIKE '%custom%'").run();
 
   db.prepare("UPDATE services SET hair_included = 0 WHERE name IN ('Passion Twist')").run();
   db.prepare(`
@@ -614,101 +701,138 @@ function seedServiceOperationsData() {
     SET prep_instructions = ?
     WHERE name = 'Crochet'
   `).run("Hair is not included for Crochet. Please bring your preferred crochet hair.");
+  db.prepare("UPDATE services SET hair_included = 0 WHERE name IN ('Miracle Knots')").run();
+  db.prepare(`
+    UPDATE services
+    SET prep_instructions = ?
+    WHERE name = 'Miracle Knots' AND (prep_instructions IS NULL OR TRIM(prep_instructions) = '')
+  `).run("Hair is not included for Miracle Knots. Please bring your preferred braiding and curly hair.");
   db.prepare(`
     UPDATE services
     SET prep_instructions = ?
     WHERE LOWER(name) LIKE '%boho%'
   `).run("Braiding hair is provided, but boho curly hair is not included. Please bring your preferred boho hair.");
 
-  const variantSeeds: Record<string, Array<{ name: string; price: number; durationDelta: number }>> = {
-    "Jumbo Knotless Braids": [
-      { name: "Mid Back", price: 15500, durationDelta: 0 },
-      { name: "Waist Length", price: 18500, durationDelta: 60 },
-      { name: "Butt Length", price: 21500, durationDelta: 120 },
-    ],
-    "Large Knotless Braids": [
-      { name: "Mid Back", price: 17500, durationDelta: 0 },
-      { name: "Waist Length", price: 20500, durationDelta: 60 },
-      { name: "Butt Length", price: 23500, durationDelta: 120 },
-    ],
-    "Medium Knotless Braids": [
-      { name: "Mid Back", price: 20000, durationDelta: 0 },
-      { name: "Waist Length", price: 23000, durationDelta: 60 },
-      { name: "Butt Length", price: 26000, durationDelta: 120 },
-    ],
-    "Small/Medium Knotless Braids": [
-      { name: "Mid Back", price: 22000, durationDelta: 0 },
-      { name: "Waist Length", price: 25000, durationDelta: 60 },
-      { name: "Butt Length", price: 28000, durationDelta: 120 },
-    ],
-    "Small Knotless Braids": [
-      { name: "Mid Back", price: 24000, durationDelta: 0 },
-      { name: "Waist Length", price: 27000, durationDelta: 60 },
-      { name: "Butt Length", price: 30000, durationDelta: 120 },
-    ],
-    "Jumbo Boho Knotless": [
-      { name: "Mid Back", price: 16500, durationDelta: 0 },
-      { name: "Waist Length", price: 19500, durationDelta: 60 },
-      { name: "Butt Length", price: 22500, durationDelta: 120 },
-    ],
-    "Large Boho Knotless": [
-      { name: "Mid Back", price: 18500, durationDelta: 0 },
-      { name: "Waist Length", price: 21500, durationDelta: 60 },
-      { name: "Butt Length", price: 24500, durationDelta: 120 },
-    ],
-    "Medium Boho Knotless": [
-      { name: "Mid Back", price: 22000, durationDelta: 0 },
-      { name: "Waist Length", price: 25000, durationDelta: 60 },
-      { name: "Butt Length", price: 28000, durationDelta: 120 },
-    ],
+  const standardLengthDeltas = [
+    { name: "Mid Back", priceDelta: 0, durationDelta: 0 },
+    { name: "Waist Length", priceDelta: 3000, durationDelta: 60 },
+    { name: "Butt Length", priceDelta: 6000, durationDelta: 120 },
+  ];
+
+  const variantSeeds: Record<string, Array<{ name: string; priceDelta: number; durationDelta: number }>> = {
+    "Jumbo Knotless Braids": standardLengthDeltas,
+    "Large Knotless Braids": standardLengthDeltas,
+    "Medium Knotless Braids": standardLengthDeltas,
+    "Small/Medium Knotless Braids": standardLengthDeltas,
+    "Small Knotless Braids": standardLengthDeltas,
+    "Jumbo Boho Knotless": standardLengthDeltas,
+    "Large Boho Knotless": standardLengthDeltas,
+    "Medium Boho Knotless": standardLengthDeltas,
     "Small Boho Knotless": [
-      { name: "Mid Back", price: 25000, durationDelta: 0 },
-      { name: "Waist Length", price: 28000, durationDelta: 60 },
-      { name: "Butt Length", price: 31000, durationDelta: 120 },
+      { name: "Mid Back", priceDelta: 0, durationDelta: 0 },
+      { name: "Waist Length", priceDelta: 3000, durationDelta: 60 },
+      { name: "Butt Length", priceDelta: 7000, durationDelta: 120 },
     ],
-    "Medium Fulani Braids": [
-      { name: "Mid Back", price: 20000, durationDelta: 0 },
-      { name: "Waist Length", price: 23000, durationDelta: 60 },
-      { name: "Butt Length", price: 26000, durationDelta: 120 },
-    ],
-    "Boho Fulani Braids": [
-      { name: "Mid Back", price: 22000, durationDelta: 0 },
-      { name: "Waist Length", price: 25000, durationDelta: 60 },
-      { name: "Butt Length", price: 28000, durationDelta: 120 },
-    ],
-    "Small Fulani Braids": [
-      { name: "Mid Back", price: 22000, durationDelta: 0 },
-      { name: "Waist Length", price: 25000, durationDelta: 60 },
-      { name: "Butt Length", price: 28000, durationDelta: 120 },
-    ],
-    "Senegalese Twist": [
-      { name: "Mid Back", price: 20000, durationDelta: 0 },
-      { name: "Waist Length", price: 23000, durationDelta: 60 },
-      { name: "Butt Length", price: 26000, durationDelta: 120 },
-    ],
+    "Medium Fulani Braids": standardLengthDeltas,
+    "Fulani Braids": standardLengthDeltas,
+    "Boho Fulani Braids": standardLengthDeltas,
+    "Small Fulani Braids": standardLengthDeltas,
+    "Senegalese Twist": standardLengthDeltas,
+    "Medium Box Braids": standardLengthDeltas,
   };
 
-  const upsertVariant = db.prepare(`
+  const insertVariantIfMissing = db.prepare(`
     INSERT INTO service_variants (service_id, name, label, price, duration, variant_type, sort_order, active)
     VALUES (?, ?, ?, ?, ?, 'hair_length', ?, 1)
     ON CONFLICT(service_id, variant_type, name)
-    DO UPDATE SET label = excluded.label, price = excluded.price, duration = excluded.duration, sort_order = excluded.sort_order, active = 1
+    DO NOTHING
   `);
 
   Object.entries(variantSeeds).forEach(([serviceName, variants]) => {
     const service = servicesByName.get(serviceName);
     if (!service) return;
     variants.forEach((variant, index) => {
-      upsertVariant.run(
+      insertVariantIfMissing.run(
         service.id,
         variant.name,
         variant.name,
-        variant.price,
+        Number(service.price) + variant.priceDelta,
         Number(service.duration) + variant.durationDelta,
         index,
       );
     });
   });
+
+  // Startup integrity pass: ensure all hair_length variants, descriptions, and style images are 100% synchronized with their parent service
+  try {
+    const allServices = db.prepare("SELECT id, name, category, price, duration, description, image_url FROM services").all() as any[];
+    for (const svc of allServices) {
+      const basePrice = Number(svc.price);
+      const baseDuration = Number(svc.duration);
+      let nextDesc = String(svc.description || '');
+
+      const variants = db.prepare(
+        "SELECT id, name, price, duration, variant_type, active FROM service_variants WHERE service_id = ? AND variant_type = 'hair_length' ORDER BY sort_order, id"
+      ).all(svc.id) as any[];
+
+      const midVariant = variants.find((v: any) => v.name === "Mid Back");
+      if (variants.length > 0 && midVariant) {
+        // Sync variant prices if Mid Back drifted from service.price
+        if (basePrice > 0 && midVariant.price !== basePrice) {
+          const priceDelta = basePrice - Number(midVariant.price);
+          for (const v of variants) {
+            const nextPrice = v.name === "Mid Back"
+              ? basePrice
+              : Math.max(basePrice, Number(v.price) + priceDelta);
+            db.prepare("UPDATE service_variants SET price = ? WHERE id = ?").run(nextPrice, v.id);
+            v.price = nextPrice;
+          }
+        }
+
+        // Special sync for Small Boho Knotless Butt Length ($320 = 32000) when base price is $250
+        if (svc.name === "Small Boho Knotless" && basePrice === 25000) {
+          const buttVariant = variants.find((v: any) => v.name === "Butt Length");
+          if (buttVariant && buttVariant.price === 31000) {
+            db.prepare("UPDATE service_variants SET price = 32000 WHERE id = ?").run(buttVariant.id);
+            buttVariant.price = 32000;
+          }
+        }
+
+        // Sync variant durations if Mid Back drifted from service.duration
+        if (baseDuration > 0 && midVariant.duration !== baseDuration) {
+          const durationDelta = baseDuration - Number(midVariant.duration);
+          for (const v of variants) {
+            const nextDuration = v.name === "Mid Back"
+              ? baseDuration
+              : Math.max(baseDuration, Number(v.duration) + durationDelta);
+            db.prepare("UPDATE service_variants SET duration = ? WHERE id = ?").run(nextDuration, v.id);
+            v.duration = nextDuration;
+          }
+        }
+
+        // Sync description text if it contains Starting at $X | Waist (w): $Y | Bud/Butt (b): $Z
+        const pricing = getHairLengthPricing({ ...svc, variants });
+        if (pricing && nextDesc) {
+          nextDesc = syncDescriptionHairLengthPrices(nextDesc, pricing);
+        }
+      }
+
+      if (nextDesc && baseDuration > 0) {
+        nextDesc = syncDescriptionApproxDuration(nextDesc, baseDuration);
+      }
+
+      if (nextDesc !== String(svc.description || '')) {
+        db.prepare("UPDATE services SET description = ? WHERE id = ?").run(nextDesc, svc.id);
+      }
+
+      const currentImageUrl = String(svc.image_url || '').trim();
+      if (currentImageUrl.startsWith('/images/styles/')) {
+        db.prepare("UPDATE services SET image_url = NULL WHERE id = ?").run(svc.id);
+      }
+    }
+  } catch (e) {
+    console.error("[STARTUP VARIANT INTEGRITY SYNC ERROR]", e);
+  }
 
   const insertQuestionIfMissing = db.prepare(`
     INSERT INTO service_intake_questions (service_id, category, question_key, label, input_type, required, sort_order, active)
@@ -2585,38 +2709,137 @@ app.post("/api/ai/style-advice", rateLimit(60 * 1000, 5), async (req, res) => {
 // Admin Routes — all protected by authenticateAdmin middleware
 // ──────────────────────────────────────────────────
 app.post("/api/admin/services", authenticateAdmin, (req, res) => {
-  const { name, description, price, duration, category, hair_included, prep_instructions } = req.body;
+  const { name, description, price, duration, category, hair_included, prep_instructions, waist_price, butt_price, image_url } = req.body;
   if (!name || typeof name !== 'string' || name.trim().length === 0) return res.status(400).json({ error: "Service name is required" });
   const serviceValidationError = isValidServicePayload(price, duration);
   if (serviceValidationError) return res.status(400).json({ error: serviceValidationError });
   const normalizedPrice = Math.round(price);
+  const normalizedDuration = Math.round(duration);
+  const safeName = sanitizeString(name, 200);
+  const safeCategory = sanitizeString(category || 'Other', 100);
+  const requiresQuote = normalizedPrice === 0 || safeName.toLowerCase().includes('custom') || safeCategory.toLowerCase() === 'custom' ? 1 : 0;
 
   const result = db.prepare(`
-    INSERT INTO services (name, description, price, duration, category, requires_quote, hair_included, prep_instructions)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO services (name, description, price, duration, category, requires_quote, hair_included, prep_instructions, image_url)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    sanitizeString(name, 200),
+    safeName,
     sanitizeString(description || '', 1000),
     normalizedPrice,
-    Math.round(duration),
-    sanitizeString(category || 'Other', 100),
-    normalizedPrice === 0 ? 1 : 0,
+    normalizedDuration,
+    safeCategory,
+    requiresQuote,
     hair_included === false ? 0 : 1,
     sanitizeString(prep_instructions || '', 1000) || null,
+    sanitizeString(image_url || '', 1000) || null,
   );
+
+  const serviceId = Number(result.lastInsertRowid);
+  const hasExplicitLengthPrices = typeof waist_price === 'number' && typeof butt_price === 'number' && waist_price >= normalizedPrice && butt_price >= waist_price;
+  if (hasExplicitLengthPrices && normalizedPrice > 0) {
+    const insertVariant = db.prepare(`
+      INSERT INTO service_variants (service_id, name, label, price, duration, variant_type, sort_order, active)
+      VALUES (?, ?, ?, ?, ?, 'hair_length', ?, 1)
+    `);
+    insertVariant.run(serviceId, "Mid Back", "Mid Back", normalizedPrice, normalizedDuration, 0);
+    insertVariant.run(serviceId, "Waist Length", "Waist Length", Math.round(waist_price), normalizedDuration + 60, 1);
+    insertVariant.run(serviceId, "Butt Length", "Butt Length", Math.round(butt_price), normalizedDuration + 120, 2);
+  }
+
   io.emit("services:updated");
   res.json({ id: result.lastInsertRowid });
 });
 
 app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
-  const { name, description, price, duration, category, hair_included, prep_instructions } = req.body;
+  const { name, description, price, duration, category, hair_included, prep_instructions, waist_price, butt_price, image_url } = req.body;
   if (!name || typeof name !== 'string') return res.status(400).json({ error: "Service name is required" });
   const serviceValidationError = isValidServicePayload(price, duration);
   if (serviceValidationError) return res.status(400).json({ error: serviceValidationError });
   const normalizedPrice = Math.round(price);
+  const normalizedDuration = Math.round(duration);
+  const safeName = sanitizeString(name, 200);
+  const safeCategory = sanitizeString(category || 'Other', 100);
+  const requiresQuote = normalizedPrice === 0 || safeName.toLowerCase().includes('custom') || safeCategory.toLowerCase() === 'custom' ? 1 : 0;
 
-  const existing = db.prepare("SELECT id FROM services WHERE id = ?").get(req.params.id);
+  const existing = db.prepare("SELECT id, price, duration, image_url FROM services WHERE id = ?").get(req.params.id) as any;
   if (!existing) return res.status(404).json({ error: "Service not found" });
+
+  let safeDescription = sanitizeString(description || '', 1000);
+  const safeImageUrl = typeof image_url === 'string'
+    ? (sanitizeString(image_url, 1000) || null)
+    : (existing.image_url || null);
+
+  // Keep hair length variants and description pricing text synchronized if this service has them (or if admin just enabled them)
+  try {
+    const hairVariants = db.prepare(
+      "SELECT id, name, price, duration FROM service_variants WHERE service_id = ? AND variant_type = 'hair_length' ORDER BY sort_order, id"
+    ).all(req.params.id) as any[];
+
+    const hasExplicitLengthPrices =
+      typeof waist_price === 'number' &&
+      typeof butt_price === 'number' &&
+      Number.isFinite(waist_price) &&
+      Number.isFinite(butt_price) &&
+      waist_price >= normalizedPrice &&
+      butt_price >= waist_price;
+
+    if (hairVariants.length > 0) {
+      const midVariant = hairVariants.find((v: any) => v.name === "Mid Back");
+      const oldMidPrice = midVariant ? Number(midVariant.price) : Number(existing.price || normalizedPrice);
+      const oldMidDuration = midVariant ? Number(midVariant.duration) : Number(existing.duration || normalizedDuration);
+      const priceDelta = normalizedPrice - oldMidPrice;
+      const durationDelta = normalizedDuration - oldMidDuration;
+
+      let nextWaistPrice = normalizedPrice + 3000;
+      let nextButtPrice = normalizedPrice + 6000;
+
+      for (const v of hairVariants) {
+        const nextDuration = v.name === "Mid Back"
+          ? normalizedDuration
+          : Math.max(normalizedDuration, Number(v.duration) + durationDelta);
+
+        let nextPrice = normalizedPrice;
+        if (v.name === "Waist Length") {
+          nextPrice = typeof waist_price === 'number' && Number.isFinite(waist_price) && waist_price >= normalizedPrice
+            ? Math.round(waist_price)
+            : Math.max(normalizedPrice, Number(v.price) + priceDelta);
+          nextWaistPrice = nextPrice;
+        } else if (v.name === "Butt Length") {
+          nextPrice = typeof butt_price === 'number' && Number.isFinite(butt_price) && butt_price >= nextWaistPrice
+            ? Math.round(butt_price)
+            : Math.max(nextWaistPrice, Number(v.price) + priceDelta);
+          nextButtPrice = nextPrice;
+        }
+
+        db.prepare("UPDATE service_variants SET price = ?, duration = ? WHERE id = ?").run(nextPrice, nextDuration, v.id);
+      }
+
+      safeDescription = syncDescriptionHairLengthPrices(safeDescription, {
+        'Mid Back': normalizedPrice,
+        'Waist Length': nextWaistPrice,
+        'Butt Length': nextButtPrice,
+      });
+    } else if (hasExplicitLengthPrices && normalizedPrice > 0) {
+      const nextWaistPrice = Math.round(waist_price);
+      const nextButtPrice = Math.round(butt_price);
+      const insertVariant = db.prepare(`
+        INSERT INTO service_variants (service_id, name, label, price, duration, variant_type, sort_order, active)
+        VALUES (?, ?, ?, ?, ?, 'hair_length', ?, 1)
+      `);
+      insertVariant.run(Number(req.params.id), "Mid Back", "Mid Back", normalizedPrice, normalizedDuration, 0);
+      insertVariant.run(Number(req.params.id), "Waist Length", "Waist Length", nextWaistPrice, normalizedDuration + 60, 1);
+      insertVariant.run(Number(req.params.id), "Butt Length", "Butt Length", nextButtPrice, normalizedDuration + 120, 2);
+
+      safeDescription = syncDescriptionHairLengthPrices(safeDescription, {
+        'Mid Back': normalizedPrice,
+        'Waist Length': nextWaistPrice,
+        'Butt Length': nextButtPrice,
+      });
+    }
+    safeDescription = syncDescriptionApproxDuration(safeDescription, normalizedDuration);
+  } catch (err) {
+    console.error("[ADMIN SERVICE SYNC ERROR]", err);
+  }
 
   db.prepare(`
     UPDATE services
@@ -2627,19 +2850,22 @@ app.put("/api/admin/services/:id", authenticateAdmin, (req, res) => {
         category = ?,
         requires_quote = ?,
         hair_included = ?,
-        prep_instructions = ?
+        prep_instructions = ?,
+        image_url = ?
     WHERE id = ?
   `).run(
-    sanitizeString(name, 200),
-    sanitizeString(description || '', 1000),
+    safeName,
+    safeDescription,
     normalizedPrice,
-    Math.round(duration),
-    sanitizeString(category || 'Other', 100),
-    normalizedPrice === 0 ? 1 : 0,
+    normalizedDuration,
+    safeCategory,
+    requiresQuote,
     hair_included === false ? 0 : 1,
     sanitizeString(prep_instructions || '', 1000) || null,
+    safeImageUrl,
     req.params.id,
   );
+
   io.emit("services:updated");
   res.json({ success: true });
 });

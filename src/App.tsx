@@ -47,12 +47,23 @@ import {
   getEffectivePriceCents,
   getEffectiveDurationMinutes,
   getHairLengthExtraPriceCents,
+  getHairLengthPricing,
   normalizeHairLengthSelection,
   serviceSupportsBohoOption,
   serviceSupportsHairLength,
   isCustomStyleService,
+  sortServicesForSalonMenu,
+  getCleanServiceDescription,
 } from './shared/bookingRules';
 import type { HairLengthOption } from './shared/bookingRules';
+
+const DiamondEmblem = ({ className = "w-5 h-5" }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <path d="M6 3h12l4 6-10 12L2 9Z" />
+    <path d="M11 3 8 9l4 12 4-12-3-6" />
+    <path d="M2 9h20" />
+  </svg>
+);
 
 const socket = io();
 
@@ -63,6 +74,7 @@ interface Service {
   price: number;
   duration: number;
   category: string;
+  image_url?: string | null;
   requires_quote?: boolean;
   hair_included?: boolean;
   prep_instructions?: string | null;
@@ -130,6 +142,13 @@ export default function App() {
   const [googleClientId, setGoogleClientId] = useState('');
   const googleButtonRef = useRef<HTMLDivElement>(null);
   const [intakeResponses, setIntakeResponses] = useState<Record<string, string | boolean>>({});
+  const [isServiceListExpanded, setIsServiceListExpanded] = useState(true);
+  const [dialogState, setDialogState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    onConfirm?: () => void;
+  } | null>(null);
 
   const checkoutSessionIdRef = useRef<string | null>(null);
   const isBookingModalOpenRef = useRef<boolean>(false);
@@ -182,7 +201,14 @@ export default function App() {
   const fetchServices = async () => {
     try {
       const res = await fetch('/api/services');
-      if (res.ok) setServices(await res.json());
+      if (res.ok) {
+        const nextServices: Service[] = sortServicesForSalonMenu(await res.json());
+        setServices(nextServices);
+        setSelectedService((prev) => {
+          if (!prev) return prev;
+          return nextServices.find((s) => s.id === prev.id) || prev;
+        });
+      }
     } catch (err) {}
   };
 
@@ -268,10 +294,10 @@ export default function App() {
         .then(res => res.json())
         .then(data => {
           if (!data.error) {
-            setManageBooking(data);
+            setManageBooking({ ...data, manage_token: data.manage_token || manageToken });
             setIsManageModalOpen(true);
           } else {
-            alert(data.error);
+            setDialogState({ title: 'Appointment Link', message: data.error });
           }
         })
         .finally(() => {
@@ -308,7 +334,7 @@ export default function App() {
             fetchBookedSlots();
             fetchMyBookings();
           } else if (data.message) {
-            alert(data.message);
+            setDialogState({ title: 'Booking Update', message: data.message });
           }
           window.history.replaceState({}, '', window.location.pathname);
         })
@@ -353,7 +379,7 @@ export default function App() {
         setIsAuthModalOpen(false);
       } else {
         const data = await res.json().catch(() => ({}));
-        alert(data.error || "Google login failed");
+        setDialogState({ title: 'Sign In Error', message: data.error || "Google login failed" });
       }
     } catch (err) {
       alert("Network error. Please try again.");
@@ -390,8 +416,7 @@ export default function App() {
     setIsDashboardOpen(false);
   };
 
-  const cancelBooking = async (id: number) => {
-    if (!confirm("Are you sure you want to cancel this appointment? Note: deposits are non-refundable.")) return;
+  const executeCancelBooking = async (id: number) => {
     try {
       const res = await fetch('/api/bookings/cancel', {
         method: 'POST',
@@ -404,16 +429,24 @@ export default function App() {
         fetchBookedSlots();
       } else {
         const data = await res.json().catch(() => ({ error: 'Failed to cancel' }));
-        alert(data.error || 'Failed to cancel booking');
+        setDialogState({ title: 'Unable to Cancel', message: data.error || 'Failed to cancel booking' });
       }
-    } catch (err) {
-      alert('Network error. Please try again.');
+    } catch {
+      setDialogState({ title: 'Connection Error', message: 'Network error. Please try again.' });
     }
   };
 
-  const cancelManagedBooking = async () => {
+  const cancelBooking = (id: number) => {
+    setDialogState({
+      title: 'Cancel Appointment?',
+      message: 'Are you sure you want to cancel this appointment? Please note that booking deposits are non-refundable under all circumstances.',
+      confirmLabel: 'Yes, Cancel Appointment',
+      onConfirm: () => executeCancelBooking(id),
+    });
+  };
+
+  const executeCancelManagedBooking = async () => {
     if (!manageBooking?.id) return;
-    if (!confirm("Cancel this appointment? Deposits are non-refundable under all circumstances.")) return;
     const params = new URLSearchParams(window.location.search);
     const tokenFromUrl = params.get('token');
     const token = tokenFromUrl || manageBooking.manage_token;
@@ -427,15 +460,25 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        alert(data.error || 'Could not cancel appointment');
+        setDialogState({ title: 'Unable to Cancel', message: data.error || 'Could not cancel appointment' });
         return;
       }
       setManageBooking({ ...manageBooking, status: 'cancelled' });
       fetchBookedSlots();
       fetchMyBookings();
     } catch {
-      alert('Network error. Please try again.');
+      setDialogState({ title: 'Connection Error', message: 'Network error. Please try again.' });
     }
+  };
+
+  const cancelManagedBooking = () => {
+    if (!manageBooking?.id) return;
+    setDialogState({
+      title: 'Cancel Appointment?',
+      message: 'Cancel this appointment? Deposits are non-refundable under all circumstances.',
+      confirmLabel: 'Yes, Cancel Appointment',
+      onConfirm: () => executeCancelManagedBooking(),
+    });
   };
 
   const rescheduleManagedBooking = async () => {
@@ -538,6 +581,7 @@ export default function App() {
     setDepositPolicyAccepted(false);
     setCustomStyleConfirmed(false);
     setCustomStyleNotes('');
+    setIsServiceListExpanded(true);
   };
 
   // Auto-scroll to the length/color options when a service is selected
@@ -570,6 +614,19 @@ export default function App() {
     { code: 'MIX', label: 'Mix Color' },
   ];
 
+  const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('All');
+  const serviceCategories = useMemo(() => {
+    const preferredOrder = ['All', 'Knotless', 'Cornrows', 'Fulani', 'Twists', 'Braids', 'Kids & Custom'];
+    return preferredOrder;
+  }, []);
+  const filteredServices = useMemo(() => {
+    if (activeCategoryFilter === 'All') return services;
+    if (activeCategoryFilter === 'Kids & Custom') {
+      return services.filter((s) => ['kids', 'custom', 'other'].includes((s.category || '').toLowerCase()) || isCustomStyleService(s));
+    }
+    return services.filter((s) => (s.category || '').toLowerCase() === activeCategoryFilter.toLowerCase());
+  }, [services, activeCategoryFilter]);
+
   const effectiveDuration = getEffectiveDurationMinutes(selectedService, selectedLength);
   const effectiveServicePrice = getEffectivePriceCents(selectedService, selectedLength, addBoho);
   const selectedLengthExtraPrice = getHairLengthExtraPriceCents(selectedService, selectedLength);
@@ -579,6 +636,13 @@ export default function App() {
   const isBohoStyle = (selectedService?.name || '').toLowerCase().includes('boho') || addBoho;
   const selectedServiceIsConsultation = selectedService?.price === 0;
   const selectedServiceIsCustom = isCustomStyleService(selectedService);
+  const hasMissingRequiredIntake = Boolean(
+    selectedService?.intake_questions?.some((question) => {
+      if (!question.required) return false;
+      const val = intakeResponses[question.question_key];
+      return val === undefined || val === '' || val === false;
+    }),
+  );
   const bufferMinutes = Number(settings.buffer_minutes || 0);
   const now = Date.now();
   const upcomingBookings = useMemo(() => {
@@ -918,30 +982,24 @@ export default function App() {
   return (
     <div id="top" className="min-h-screen bg-[#0a0a0a] text-white font-sans">
       {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-[#0a0a0a] border-b border-white/5">
+      <nav className="sticky top-0 z-50 bg-[#0a0a0a]/95 backdrop-blur-md border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-20 items-center">
             <button 
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="flex items-center gap-2 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+              className="flex items-center gap-2.5 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
             >
-              <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-all group-hover:bg-[#ff33a3] group-hover:scale-110">
-                <Scissors className="text-white w-5 h-5" />
+              <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-all group-hover:bg-[#ff33a3] group-hover:scale-110 shadow-md shadow-[#ff0090]/25">
+                <DiamondEmblem className="text-white w-5 h-5" />
               </div>
-              <span className="text-xl font-serif font-bold tracking-tight text-white group-hover:text-[#ff0090] transition-colors">Black Diamond</span>
+              <span className="text-xl font-serif font-bold tracking-tight text-white group-hover:text-[#ff0090] transition-colors">Black Diamond Braids</span>
             </button>
             
             <div className="hidden md:flex items-center gap-8">
               <a href="#services" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Services</a>
+              <a href="#policies" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Policies</a>
               <a href="#gallery" className="text-sm font-medium hover:text-[#ff0090] transition-colors">Gallery</a>
               <a href="#about" className="text-sm font-medium hover:text-[#ff0090] transition-colors">About</a>
-              <button 
-                onClick={() => setIsAiModalOpen(true)}
-                className="flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-sm font-semibold hover:bg-[#ff0090]/20 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
-              >
-                <MessageSquare size={16} />
-                AI Style Guide
-              </button>
               
               {user?.isAdmin && (
                 <button
@@ -974,6 +1032,7 @@ export default function App() {
 
               <button 
                 onClick={() => {
+                  setIsServiceListExpanded(true);
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
@@ -1007,12 +1066,12 @@ export default function App() {
                   setIsMenuOpen(false);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className="flex items-center gap-2 group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+                className="flex items-center gap-2.5 group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
               >
                 <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center group-hover:bg-[#ff33a3] transition-colors">
-                  <Scissors className="text-white w-5 h-5" />
+                  <DiamondEmblem className="text-white w-5 h-5" />
                 </div>
-                <span className="text-xl font-serif font-bold text-white group-hover:text-[#ff0090] transition-colors">Black Diamond</span>
+                <span className="text-xl font-serif font-bold text-white group-hover:text-[#ff0090] transition-colors">Black Diamond Braids</span>
               </button>
               <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90">
                 <X size={24} />
@@ -1028,6 +1087,13 @@ export default function App() {
                 Services
               </a>
               <a 
+                href="#policies" 
+                onClick={() => setIsMenuOpen(false)}
+                className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
+              >
+                Policies & Prep
+              </a>
+              <a 
                 href="#gallery" 
                 onClick={() => setIsMenuOpen(false)}
                 className="text-3xl font-serif font-medium hover:text-[#ff0090] transition-colors"
@@ -1041,16 +1107,6 @@ export default function App() {
               >
                 About
               </a>
-              <button 
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  setIsAiModalOpen(true);
-                }}
-                className="flex items-center gap-3 text-2xl font-medium text-[#ff0090] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
-              >
-                <MessageSquare size={24} />
-                AI Style Guide
-              </button>
             </div>
 
             <div className="mt-auto pt-12 space-y-4">
@@ -1095,6 +1151,7 @@ export default function App() {
               <button 
                 onClick={() => {
                   setIsMenuOpen(false);
+                  setIsServiceListExpanded(true);
                   setBookingStep(1);
                   setIsBookingModalOpen(true);
                 }}
@@ -1123,24 +1180,28 @@ export default function App() {
               </span>
               <h1 className="text-5xl sm:text-6xl lg:text-8xl font-serif font-medium leading-[1] sm:leading-[0.9] tracking-tighter mb-8">
                 Black Diamond <br />
-                <span className="italic text-[#ff0090]">Braids & Weaves.</span>
+                <span className="italic text-[#ff0090]">Braids.</span>
               </h1>
               <p className="text-base sm:text-lg text-white/70 max-w-lg mx-auto lg:mx-0 mb-10 leading-relaxed">
-                Experience the artistry of professional hair braiding in our private, home-based studio. From classic knotless to intricate cornrows, we celebrate your natural beauty with every stitch.
+                Over 9 years of dedicated braiding artistry in a calm, private 1-on-1 studio. Specializing in tension-free knotless braids, boho styles, precision stitch cornrows, and twists—with standard braiding hair included.
               </p>
               <div className="flex flex-col sm:flex-row justify-center lg:justify-start gap-4">
                 <button 
-                  onClick={() => setIsBookingModalOpen(true)}
+                  onClick={() => {
+                    setIsServiceListExpanded(true);
+                    setBookingStep(1);
+                    setIsBookingModalOpen(true);
+                  }}
                   className="px-8 py-4 rounded-full bg-[#ff0090] text-white font-semibold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 shadow-xl shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
                 >
                   Schedule Appointment
                 </button>
-                <button 
-                  onClick={() => setIsAiModalOpen(true)}
-                  className="px-8 py-4 rounded-full border border-white/20 font-semibold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+                <a 
+                  href="#services"
+                  className="px-8 py-4 rounded-full border border-white/20 font-semibold hover:border-[#ff0090] hover:bg-[#ff0090]/5 hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 text-center"
                 >
-                  Consult with AI
-                </button>
+                  Explore Styles
+                </a>
               </div>
             </motion.div>
 
@@ -1153,29 +1214,30 @@ export default function App() {
               <div className="aspect-[4/5] rounded-[40px] overflow-hidden shadow-2xl border border-white/10">
                 <img 
                   src="https://i.postimg.cc/tRZcGwcz/Image.png" 
-                  alt="Braiding Art" 
+                  alt="Black Diamond Braids work" 
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
                 />
               </div>
-              <div className="absolute -bottom-6 -left-6 bg-[#151515] p-6 rounded-3xl shadow-xl flex items-center gap-4 border border-white/10">
-                <div className="flex -space-x-3">
-                  {[1,2,3].map(i => (
-                    <img 
-                      key={i}
-                      src={`https://picsum.photos/seed/user${i}/100/100`} 
-                      className="w-10 h-10 rounded-full border-2 border-[#151515] object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ))}
+              <a
+                href="https://share.google/pAb7PmMZubbsdE29Q"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="absolute -bottom-6 -left-4 sm:-left-6 bg-[#151515]/95 backdrop-blur-md p-5 sm:p-6 rounded-3xl shadow-2xl flex items-center gap-4 border border-white/10 hover:border-[#ff0090]/40 transition-all group"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#ff0090]/15 border border-[#ff0090]/30 flex items-center justify-center text-[#ff0090] shrink-0">
+                  <Star size={22} fill="currentColor" />
                 </div>
                 <div>
-                  <div className="flex text-[#ff0090] mb-0.5">
-                    {[1,2,3,4,5].map(i => <Star key={i} size={12} fill="currentColor" />)}
+                  <div className="flex items-center gap-1.5 text-[#ff0090] mb-1">
+                    {[1,2,3,4,5].map(i => <Star key={i} size={13} fill="currentColor" />)}
+                    <span className="text-xs font-bold text-white ml-1">5.0 on Google</span>
                   </div>
-                  <p className="text-xs font-bold text-white">Happy Clients</p>
+                  <p className="text-xs text-white/65 group-hover:text-white transition-colors">
+                    Verified Marietta Studio • Read Reviews →
+                  </p>
                 </div>
-              </div>
+              </a>
             </motion.div>
           </div>
         </div>
@@ -1188,20 +1250,49 @@ export default function App() {
       {/* Services Section */}
       <section id="services" className="py-24 bg-[#050505]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-16">
+          <div className="text-center mb-10">
+            <span className="inline-block px-4 py-1.5 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-4">
+              Transparent Menu & Pricing
+            </span>
             <h2 className="text-4xl font-serif font-medium mb-4">Our Signature Styles</h2>
-            <p className="text-white/60">Expertly crafted, long-lasting, and protective.</p>
+            <p className="text-white/60 max-w-xl mx-auto">
+              Select your style below to choose your length, hair color, and appointment time. Standard braiding hair is included unless noted.
+            </p>
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {services.map((service) => (
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-12">
+            {serviceCategories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCategoryFilter(cat)}
+                data-testid={`category-filter-${cat.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                className={cn(
+                  "px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider transition-all duration-200 border",
+                  activeCategoryFilter === cat
+                    ? "bg-[#ff0090] text-white border-[#ff0090] shadow-lg shadow-[#ff0090]/25"
+                    : "bg-[#151515] text-white/60 border-white/10 hover:border-[#ff0090]/40 hover:text-white"
+                )}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-7">
+            {filteredServices.map((service) => {
+              const lengthPricing = getHairLengthPricing(service);
+              const isBohoCard = service.hair_included !== false && String(service.name || '').toLowerCase().includes('boho');
+              const isCustomCard = isCustomStyleService(service);
+              return (
               <motion.div 
                 key={service.id}
-                whileHover={{ y: -8 }}
+                whileHover={{ y: -6 }}
                 role="button"
-                className="group p-8 rounded-[32px] bg-[#151515] border border-white/5 hover:border-[#ff0090]/20 transition-all cursor-pointer"
+                className="group p-7 rounded-[28px] bg-[#151515] border border-white/8 hover:border-[#ff0090]/35 transition-all cursor-pointer flex flex-col justify-between shadow-lg hover:shadow-[#ff0090]/5"
                 onClick={() => {
                   setSelectedService(service);
+                  setIsServiceListExpanded(false);
                   fetch('/api/analytics/event', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -1211,38 +1302,142 @@ export default function App() {
                   setIsBookingModalOpen(true);
                 }}
               >
-                <div className="flex justify-between items-start mb-6">
-                  <div className="w-12 h-12 rounded-2xl bg-[#ff0090]/10 flex items-center justify-center text-[#ff0090]">
-                    <Scissors size={24} />
+                <div>
+                  {service.image_url && (
+                    <div className="h-52 w-full overflow-hidden rounded-2xl mb-5 border border-white/10 bg-black/40">
+                      <img
+                        src={service.image_url}
+                        alt={service.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+                      />
+                    </div>
+                  )}
+                  <div className="flex justify-between items-start gap-3 mb-4">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/75">
+                        {service.category}
+                      </span>
+                      {isCustomCard ? (
+                        <span className="px-2.5 py-1 rounded-full bg-[#ff0090]/15 text-[#ff0090] border border-[#ff0090]/30 uppercase tracking-wider text-[10px] font-bold">
+                          Pre-Approval Required
+                        </span>
+                      ) : service.hair_included === false ? (
+                        <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 uppercase tracking-wider text-[10px] font-bold">
+                          Bring Hair
+                        </span>
+                      ) : isBohoCard ? (
+                        <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 uppercase tracking-wider text-[10px] font-bold">
+                          Bring Boho Hair
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-2xl font-bold font-serif text-[#ff0090] block leading-none">
+                        {service.price === 0 ? "TBD" : formatPrice(service.price)}
+                      </span>
+                      {isCustomCard && service.price > 0 && (
+                        <span className="text-[10px] text-white/45 uppercase tracking-wider mt-1 block">
+                          Deposit • Quote Required
+                        </span>
+                      )}
+                      {lengthPricing && (
+                        <span className="text-[10px] text-white/45 uppercase tracking-wider mt-1 block">
+                          Starting • Mid Back
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-xl font-bold font-serif text-[#ff0090]">
-                    {service.price === 0 ? "TBD" : formatPrice(service.price)}
-                  </span>
+                  <h3 className="text-xl font-bold mb-2 text-white group-hover:text-[#ff0090] transition-colors">{service.name}</h3>
+                  <p className="text-sm text-white/60 mb-5 leading-relaxed">
+                    {getCleanServiceDescription(service.description, service.name)}
+                  </p>
                 </div>
-                <h3 className="text-xl font-bold mb-2 text-white">{service.name}</h3>
-                <p className="text-sm text-white/60 mb-6 line-clamp-2">{service.description}</p>
-                <div className="flex items-center gap-4 text-xs font-semibold text-white/40">
-                  <span className="flex items-center gap-1.5">
-                    <Clock size={14} />
-                    {/* FIXED: display hours/minutes instead of raw minutes */}
-                    {formatDuration(service.duration)}
-                  </span>
-                  <span className="px-2 py-1 rounded-md bg-white/5 uppercase tracking-wider">
-                    {service.category}
-                  </span>
-                  {service.hair_included === false && (
-                    <span className="px-2 py-1 rounded-md bg-amber-500/10 text-amber-300 uppercase tracking-wider">
-                      Bring Hair
-                    </span>
+                <div>
+                  {lengthPricing && (
+                    <div className="flex flex-wrap items-center gap-1.5 mb-4 text-[11px] text-white/55">
+                      <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/8">
+                        Mid Back: <strong className="text-white/90">{formatPrice(lengthPricing['Mid Back'])}</strong>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/8">
+                        Waist: <strong className="text-white/90">{formatPrice(lengthPricing['Waist Length'])}</strong>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/8">
+                        Butt: <strong className="text-white/90">{formatPrice(lengthPricing['Butt Length'])}</strong>
+                      </span>
+                    </div>
                   )}
-                  {isCustomStyleService(service) && (
-                    <span className="px-2 py-1 rounded-md bg-[#ff0090]/15 text-[#ff0090] border border-[#ff0090]/30 uppercase tracking-wider text-[10px] font-bold">
-                      Pre-Approval Required
+                  <div className="pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-white/45">
+                    <span className="flex items-center gap-1.5">
+                      <Clock size={14} className="text-[#ff0090]/80" />
+                      {formatDuration(service.duration)}
                     </span>
-                  )}
+                    <span className="inline-flex items-center gap-1 text-white/60 group-hover:text-[#ff0090] transition-colors">
+                      Select Style
+                      <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
                 </div>
               </motion.div>
-            ))}
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Studio Policies & Prep Section */}
+      <section id="policies" className="py-20 bg-[#0a0a0a] border-t border-white/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-14">
+            <span className="inline-block px-4 py-1.5 rounded-full bg-[#ff0090]/10 text-[#ff0090] text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-4">
+              Before You Book
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-serif font-medium mb-4">Studio Policies & Appointment Prep</h2>
+            <p className="text-white/60 text-sm sm:text-base leading-relaxed">
+              Every appointment is reserved 1-on-1 exclusively for you. Please review our studio policies before securing your slot.
+            </p>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="p-6 rounded-3xl bg-[#151515] border border-white/8 space-y-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#ff0090]/10 border border-[#ff0090]/20 flex items-center justify-center text-[#ff0090]">
+                <Shield size={20} />
+              </div>
+              <h3 className="text-base font-bold text-white">$30 Non-Refundable Deposit</h3>
+              <p className="text-xs text-white/60 leading-relaxed">
+                A {DEPOSIT_DISPLAY} charge ({DEPOSIT_POLICY_LABEL}) secures your appointment and is non-refundable under all circumstances. Your remaining balance is due at service via {BALANCE_PAYMENT_METHODS}.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-3xl bg-[#151515] border border-white/8 space-y-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#ff0090]/10 border border-[#ff0090]/20 flex items-center justify-center text-[#ff0090]">
+                <Sparkles size={20} />
+              </div>
+              <h3 className="text-base font-bold text-white">Braiding Hair & Prep</h3>
+              <p className="text-xs text-white/60 leading-relaxed">
+                Standard braiding hair (colors 1B, 2, 4, 27, 30, 350, 613, 333) is provided. For Boho styles, Passion Twists, Miracle Knots, and Crochet, please bring your preferred curly/specialty hair. Arrive washed, detangled, and blown out.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-3xl bg-[#151515] border border-white/8 space-y-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#ff0090]/10 border border-[#ff0090]/20 flex items-center justify-center text-[#ff0090]">
+                <Clock size={20} />
+              </div>
+              <h3 className="text-base font-bold text-white">15-Minute Grace Period</h3>
+              <p className="text-xs text-white/60 leading-relaxed">
+                Please plan to arrive on time for your session. After a 15-minute grace period, late arrivals may be cancelled and the booking deposit forfeited so subsequent appointments are not delayed.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-3xl bg-[#151515] border border-white/8 space-y-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#ff0090]/10 border border-[#ff0090]/20 flex items-center justify-center text-[#ff0090]">
+                <Calendar size={20} />
+              </div>
+              <h3 className="text-base font-bold text-white">48-Hour Courtesy Reschedule</h3>
+              <p className="text-xs text-white/60 leading-relaxed">
+                You may reschedule your appointment once using your deposit with at least 48 hours notice. A second reschedule or changes within 48 hours require a new deposit.
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -1269,7 +1464,7 @@ export default function App() {
               aria-label="Book your session"
               className="relative w-full max-w-2xl bg-[#151515] rounded-[32px] sm:rounded-[40px] shadow-2xl overflow-hidden border border-white/10 max-h-[90vh] flex flex-col"
             >
-              <div className="flex flex-col md:flex-row h-full overflow-hidden">
+              <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden">
                 {/* Sidebar */}
                 <div className="hidden md:flex w-1/3 bg-black p-8 flex-col justify-between text-white border-r border-white/5 shrink-0">
                   <div>
@@ -1303,54 +1498,111 @@ export default function App() {
                 </div>
 
                 {/* Content */}
-                <div className="flex-1 p-6 sm:p-8 overflow-y-auto bg-[#151515] scrollbar-hide">
+                <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#151515]">
+                  <div className="flex items-center justify-between px-6 pt-4 pb-2 sm:px-8 sm:pt-5 sm:pb-2 shrink-0 bg-[#151515] border-b border-white/5">
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-[#ff0090] md:invisible">
+                      Step {bookingStep} of {selectedServiceIsConsultation ? 3 : 4}
+                    </span>
                     <button
-                    onClick={resetBookingForm}
-                    className="absolute top-4 right-4 sm:top-6 sm:right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
-                    aria-label="Close booking modal"
-                  >
-                    <X size={20} />
-                  </button>
-
+                      onClick={resetBookingForm}
+                      className="p-2 bg-white/5 hover:bg-white/15 border border-white/10 rounded-full transition-all duration-300 text-white hover:rotate-90 hover:scale-110 active:scale-90"
+                      aria-label="Close booking modal"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 p-6 pt-4 sm:p-8 sm:pt-5 overflow-y-auto bg-[#151515] scrollbar-hide">
                   {bookingStep === 1 && (
                     <div className="space-y-6">
-                      <h4 className="text-xl font-bold text-white">Choose a service</h4>
-                      <div className="grid gap-3">
-                        {services.map(s => (
-                          <button
-                            key={s.id}
-                            onClick={() => {
-                              setSelectedService(s);
-                              fetch('/api/analytics/event', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ eventName: 'booking_service_selected', metadata: { serviceId: s.id, serviceName: s.name } }),
-                              }).catch(() => {});
-                            }}
-                            data-testid={`booking-service-${s.id}`}
-                            className={cn(
-                              "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
-                              selectedService?.id === s.id
-                                ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]"
-                                : "border-white/10 hover:border-[#ff0090]/40 hover:bg-white/5 text-white"
-                            )}
-                          >
+                      {selectedService && !isServiceListExpanded ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xl font-bold text-white">Selected Style</h4>
+                            <button
+                              type="button"
+                              onClick={() => setIsServiceListExpanded(true)}
+                              className="text-xs font-bold text-[#ff0090] hover:underline px-3 py-1.5 rounded-full bg-[#ff0090]/10 border border-[#ff0090]/25"
+                            >
+                              Change Style
+                            </button>
+                          </div>
+                          <div className="p-4 rounded-2xl border border-[#ff0090] bg-[#ff0090]/8 shadow-[0_0_20px_rgba(255,0,144,0.08)]">
                             <div className="flex justify-between items-center">
-                              <span className="font-bold">{s.name}</span>
-                              <span className="text-sm font-serif text-[#ff0090]">
-                                {s.price === 0 ? "TBD" : formatPrice(s.price)}
+                              <span className="font-bold text-white text-base">{selectedService.name}</span>
+                              <span className="text-base font-serif font-bold text-[#ff0090]">
+                                {selectedService.price === 0 ? "TBD" : formatPrice(selectedService.price)}
                               </span>
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/50">
-                              <span>~{formatDuration(s.duration)}</span>
-                              {s.hair_included === false && <span className="text-amber-300">Bring hair</span>}
-                              {isCustomStyleService(s) && (
-                                <span className="text-amber-400 font-semibold">Message first</span>
+                            <p className="text-xs text-white/65 mt-1.5 leading-relaxed">
+                              {getCleanServiceDescription(selectedService.description, selectedService.name)}
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-white/55">
+                              <span>~{formatDuration(selectedService.duration)}</span>
+                              {selectedService.hair_included === false && <span className="text-amber-300">• Bring hair</span>}
+                              {selectedService.hair_included !== false && String(selectedService.name || '').toLowerCase().includes('boho') && (
+                                <span className="text-amber-300">• Bring boho hair</span>
+                              )}
+                              {isCustomStyleService(selectedService) && (
+                                <span className="text-amber-400 font-semibold">• Message first</span>
                               )}
                             </div>
-                          </button>
-                        ))}
-                      </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xl font-bold text-white">Choose a service</h4>
+                            {selectedService && (
+                              <button
+                                type="button"
+                                onClick={() => setIsServiceListExpanded(false)}
+                                className="text-xs font-bold text-white/60 hover:text-white"
+                              >
+                                Hide list
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid gap-3">
+                            {services.map(s => (
+                              <button
+                                key={s.id}
+                                onClick={() => {
+                                  setSelectedService(s);
+                                  fetch('/api/analytics/event', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ eventName: 'booking_service_selected', metadata: { serviceId: s.id, serviceName: s.name } }),
+                                  }).catch(() => {});
+                                }}
+                                data-testid={`booking-service-${s.id}`}
+                                className={cn(
+                                  "w-full p-4 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.01] active:scale-[0.99]",
+                                  selectedService?.id === s.id
+                                    ? "border-[#ff0090] bg-[#ff0090]/5 shadow-[0_0_20px_rgba(255,0,144,0.1)]"
+                                    : "border-white/10 hover:border-[#ff0090]/40 hover:bg-white/5 text-white"
+                                )}
+                              >
+                                <div className="flex justify-between items-center">
+                                  <span className="font-bold">{s.name}</span>
+                                  <span className="text-sm font-serif text-[#ff0090]">
+                                    {s.price === 0 ? "TBD" : formatPrice(s.price)}
+                                  </span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-white/50">
+                                  <span>~{formatDuration(s.duration)}</span>
+                                  {s.hair_included === false && <span className="text-amber-300">Bring hair</span>}
+                                  {s.hair_included !== false && String(s.name || '').toLowerCase().includes('boho') && (
+                                    <span className="text-amber-300">Bring boho hair</span>
+                                  )}
+                                  {isCustomStyleService(s) && (
+                                    <span className="text-amber-400 font-semibold">Message first</span>
+                                  )}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
 
                       {/* Length + Color options shown once a service is selected */}
                       {selectedService && (
@@ -1394,6 +1646,7 @@ export default function App() {
                               <div className="grid grid-cols-3 gap-2">
                                 {HAIR_LENGTH_OPTIONS.map(len => {
                                   const extraPrice = getHairLengthExtraPriceCents(selectedService, len);
+                                  const optionPrice = getEffectivePriceCents(selectedService, len, false);
                                   const extraTime = getEffectiveDurationMinutes(selectedService, len) - Number(selectedService?.duration || 0);
                                   return (
                                   <button
@@ -1408,10 +1661,10 @@ export default function App() {
                                     )}
                                   >
                                     {len}
-                                    <span className="block text-[10px] opacity-70 mt-0.5">
+                                    <span className="block text-[10px] opacity-85 mt-0.5">
                                       {len === 'Mid Back'
-                                        ? 'Starting price'
-                                        : `+${formatPrice(extraPrice)} • +${formatDuration(extraTime)}`}
+                                        ? `${formatPrice(optionPrice)} • Starting price`
+                                        : `${formatPrice(optionPrice)} (+${formatPrice(extraPrice)} • +${formatDuration(extraTime)})`}
                                     </span>
                                   </button>
                                   );
@@ -1528,7 +1781,21 @@ export default function App() {
                         >
                           <ArrowLeft size={20} />
                         </button>
-                        <h4 className="text-xl font-bold text-white">Select Date & Time</h4>
+                        <div>
+                          <h4 className="text-xl font-bold text-white">Select Date & Time</h4>
+                          {selectedService && (
+                            <p className="text-xs text-white/55 mt-0.5">
+                              {selectedService.name}
+                              {selectedLength ? ` • ${selectedLength}` : ''}
+                              {addBoho ? ' • +Boho Curls' : ''}
+                              {' — '}
+                              <span className="text-[#ff0090] font-semibold">
+                                {selectedServiceIsConsultation ? 'Price TBD' : formatPrice(effectiveServicePrice)}
+                              </span>
+                              {` (~${formatDuration(effectiveDuration)})`}
+                            </p>
+                          )}
+                        </div>
                       </div>
                       <div className="flex flex-col gap-6">
                         <div className="w-full">
@@ -1675,6 +1942,55 @@ export default function App() {
                         </div>
                       )}
 
+                      {selectedService?.intake_questions && selectedService.intake_questions.length > 0 && (
+                        <div className="space-y-3">
+                          {selectedService.intake_questions.map((question) => (
+                            question.input_type === 'checkbox' ? (
+                              <label
+                                key={question.question_key}
+                                className="flex items-start gap-3 p-3.5 rounded-2xl bg-black/40 border border-[#ff0090]/30 hover:border-[#ff0090]/60 cursor-pointer transition-colors"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(intakeResponses[question.question_key])}
+                                  onChange={(e) =>
+                                    setIntakeResponses((prev) => ({
+                                      ...prev,
+                                      [question.question_key]: e.target.checked,
+                                    }))
+                                  }
+                                  data-testid={`booking-intake-${question.question_key}`}
+                                  className="mt-0.5 h-4 w-4 rounded border-[#ff0090]/40 bg-black accent-[#ff0090] shrink-0"
+                                />
+                                <span className="text-xs text-white/90 leading-relaxed">
+                                  {question.label}
+                                  {Boolean(question.required) && <span className="text-[#ff0090] font-bold ml-1">*</span>}
+                                </span>
+                              </label>
+                            ) : (
+                              <div key={question.question_key}>
+                                <label className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
+                                  {question.label}
+                                  {Boolean(question.required) && <span className="text-[#ff0090] font-bold ml-1">*</span>}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={String(intakeResponses[question.question_key] || '')}
+                                  onChange={(e) =>
+                                    setIntakeResponses((prev) => ({
+                                      ...prev,
+                                      [question.question_key]: e.target.value,
+                                    }))
+                                  }
+                                  data-testid={`booking-intake-${question.question_key}`}
+                                  className="w-full p-3.5 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-xs text-white"
+                                />
+                              </div>
+                            )
+                          ))}
+                        </div>
+                      )}
+
                       <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-2">
                         <p className="text-xs font-bold text-amber-400 uppercase tracking-widest">Before You Arrive</p>
                         <ul className="text-xs text-white/60 space-y-1.5 list-none">
@@ -1691,16 +2007,18 @@ export default function App() {
                             <MapPin size={12} className="text-[#ff0090]" />
                           </div>
                           <p>
-                            <span className="font-bold text-white">Location Note:</span> This is a private, home-based studio. The full address and arrival instructions will be sent in your confirmation email.
+                            <span className="font-bold text-white">Location Note:</span> 123 Example St, Marietta, GA 30067 (Private Home-Based Studio). Specific arrival and parking instructions are sent in your confirmation email.
                           </p>
                         </div>
                         <div className="pt-2 border-t border-white/5">
                           {!selectedServiceIsConsultation ? (
                             <>
-                              <div className="flex justify-between items-center mb-2">
-                                <span className="text-sm font-medium text-white">Total Service Price</span>
-                                <span className="font-bold text-white text-base">{formatPrice(effectiveServicePrice)}</span>
-                              </div>
+                              {(selectedLengthExtraPrice > 0 || bohoExtraPrice > 0) && selectedService && (
+                                <div className="flex justify-between items-center text-xs text-white/55 mb-1.5">
+                                  <span>Base Style ({serviceSupportsHairLength(selectedService) ? 'Mid Back' : selectedService.name})</span>
+                                  <span>{formatPrice(selectedService.price)}</span>
+                                </div>
+                              )}
                               {serviceSupportsHairLength(selectedService) && (
                                 <div className="flex justify-between items-center text-xs text-white/55 mb-1.5">
                                   <span>Length: {selectedLength}</span>
@@ -1720,6 +2038,12 @@ export default function App() {
                                   <span>+{formatPrice(bohoExtraPrice)}</span>
                                 </div>
                               )}
+                              <div className="flex justify-between items-center mb-2 pt-1">
+                                <span className="text-sm font-medium text-white">Total Service Price</span>
+                                <span className="font-bold text-white text-base">
+                                  {selectedServiceIsCustom ? 'Per Studio Quote' : formatPrice(effectiveServicePrice)}
+                                </span>
+                              </div>
                               <div className="flex justify-between items-center text-[#ff0090] pt-2 border-t border-white/5 mt-2">
                                 <span className="text-sm font-bold">Deposit Due Today</span>
                                 <span className="font-bold text-lg">{DEPOSIT_DISPLAY}</span>
@@ -1728,7 +2052,9 @@ export default function App() {
                               
                               <div className="flex justify-between items-center text-xs text-white/80 pt-2 border-t border-white/5 mt-2">
                                 <span className="font-semibold">Remaining Balance Due at Service</span>
-                                <span className="font-bold text-emerald-400 text-sm">{formatPrice(balanceDueCents)}</span>
+                                <span className="font-bold text-emerald-400 text-sm">
+                                  {selectedServiceIsCustom ? 'Quoted Total − $30 Deposit' : formatPrice(balanceDueCents)}
+                                </span>
                               </div>
                               <p className="text-[10px] text-white/40 mt-0.5">Payable upon arrival via {BALANCE_PAYMENT_METHODS}.</p>
                             </>
@@ -1823,6 +2149,7 @@ export default function App() {
                         !customerName.trim() ||
                         !customerEmail.trim() ||
                         !customerPhone.trim() ||
+                        hasMissingRequiredIntake ||
                         (!selectedServiceIsConsultation && !depositPolicyAccepted) ||
                         (selectedServiceIsCustom && !customStyleConfirmed)
                       }
@@ -1915,79 +2242,7 @@ export default function App() {
                       )}
                     </div>
                   )}
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* AI Modal */}
-      <AnimatePresence>
-        {isAiModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAiModalOpen(false)}
-              role="button"
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
-            />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-xl bg-[#151515] rounded-[40px] shadow-2xl overflow-hidden p-8 border border-white/10 max-h-[90vh] overflow-y-auto scrollbar-hide"
-            >
-              <button 
-                onClick={() => setIsAiModalOpen(false)}
-                className="absolute top-6 right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
-              >
-                <X size={20} />
-              </button>
-
-              <div className="flex items-center gap-3 mb-8">
-                <div className="w-12 h-12 rounded-2xl bg-[#ff0090] flex items-center justify-center text-white">
-                  <MessageSquare size={24} />
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold text-white">AI Style Consultant</h3>
-                  <p className="text-xs text-white/50">Ask anything about styles or maintenance</p>
-                </div>
-              </div>
-
-              <div className="space-y-6">
-                <div className="max-h-[300px] overflow-y-auto space-y-4 mb-6">
-                  {aiResponse ? (
-                    <div className="p-6 rounded-3xl bg-black border border-white/5 prose prose-invert prose-sm max-w-none">
-                      <Markdown>{aiResponse}</Markdown>
-                    </div>
-                  ) : (
-                    <p className="text-center text-white/40 py-12 italic">
-                      "I'm looking for a style that lasts 6 weeks and is good for the gym..."
-                    </p>
-                  )}
-                </div>
-
-                <div className="relative">
-                  <textarea 
-                    value={aiPrompt}
-                    onChange={(e) => setAiPrompt(e.target.value)}
-                    placeholder="Describe your hair type or the look you want..."
-                    className="w-full p-4 pr-16 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all resize-none h-24 text-white"
-                  />
-                  <button 
-                    onClick={askAi}
-                    disabled={isAiLoading || !aiPrompt}
-                    className="absolute bottom-4 right-4 p-3 rounded-xl bg-[#ff0090] text-white hover:bg-[#ff1a9b] hover:scale-[1.05] active:scale-[0.95] transition-all duration-300 disabled:opacity-50 shadow-lg hover:shadow-[#ff0090]/40"
-                  >
-                    {isAiLoading ? (
-                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <ChevronRight size={20} />
-                    )}
-                  </button>
+                  </div>
                 </div>
               </div>
             </motion.div>
@@ -2005,7 +2260,7 @@ export default function App() {
               </span>
               <h2 className="text-4xl sm:text-5xl font-serif font-medium mb-4">Real Words From Real Clients</h2>
               <p className="text-white/60 leading-relaxed">
-                A few kind words from clients we’re proud to serve.
+                5.0-star rated by clients across Marietta and Metro Atlanta.
               </p>
             </div>
             <a
@@ -2024,20 +2279,23 @@ export default function App() {
               {
                 name: 'Tanya M.',
                 rating: 5,
-                text: 'My braids came out neat, full, and exactly how I wanted them. The whole experience felt professional and comfortable.',
-                label: 'Quick turnaround',
+                style: 'Medium Boho Knotless',
+                text: 'My braids came out neat, full, and tension-free right from day one. The parting is super clean and the whole appointment felt calm, private, and professional.',
+                label: 'Verified Client • Marietta, GA',
               },
               {
                 name: 'Jasmine R.',
                 rating: 5,
-                text: 'I appreciated the attention to detail and the communication before my appointment. I left feeling beautiful and confident.',
-                label: 'Great communication',
+                style: 'Small Knotless Braids',
+                text: 'I appreciated the clear prep instructions before my appointment and how fast she works without rushing the details. My edges were completely protected and I left feeling confident.',
+                label: 'Verified Client • Atlanta, GA',
               },
               {
                 name: 'Monique S.',
                 rating: 5,
-                text: 'The style lasted and the service was amazing. I will definitely be booking again and recommending her to friends.',
-                label: 'Long-lasting results',
+                style: '8–10 Stitch Cornrows',
+                text: 'Cleanest stitch lines I have ever had. The style lasted weeks longer than expected and braiding hair was already prepped and ready when I walked in.',
+                label: 'Verified Client • Smyrna, GA',
               },
             ].map((review, index) => (
               <motion.article
@@ -2046,22 +2304,28 @@ export default function App() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.2 }}
                 transition={{ delay: index * 0.08 }}
-                className="p-6 rounded-[28px] bg-[#151515] border border-white/5 flex flex-col gap-4"
+                className="p-6 rounded-[28px] bg-[#151515] border border-white/5 flex flex-col justify-between gap-4"
               >
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h3 className="font-bold text-white">{review.name}</h3>
-                    <p className="text-xs text-white/35">{review.label}</p>
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="font-bold text-white">{review.name}</h3>
+                      <p className="text-xs text-white/40">{review.label}</p>
+                    </div>
+                    <div className="flex text-[#ff0090] shrink-0">
+                      {[1, 2, 3, 4, 5].map((i) => (
+                        <Star key={i} size={14} fill={i <= review.rating ? 'currentColor' : 'none'} />
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex text-[#ff0090] shrink-0">
-                    {[1, 2, 3, 4, 5].map((i) => (
-                      <Star key={i} size={14} fill={i <= review.rating ? 'currentColor' : 'none'} />
-                    ))}
-                  </div>
+                  <p className="text-sm leading-relaxed text-white/75">
+                    "{review.text}"
+                  </p>
                 </div>
-                <p className="text-sm leading-relaxed text-white/70">
-                  {review.text}
-                </p>
+                <div className="pt-3 border-t border-white/5 flex items-center justify-between text-[11px]">
+                  <span className="text-white/40 uppercase tracking-wider font-semibold">Style Booked</span>
+                  <span className="text-[#ff0090] font-bold">{review.style}</span>
+                </div>
               </motion.article>
             ))}
           </div>
@@ -2154,26 +2418,26 @@ export default function App() {
             </div>
 
             <div>
-              <span className="text-[#ff0090] font-bold uppercase tracking-widest text-xs mb-6 block">Our Story</span>
+              <span className="text-[#ff0090] font-bold uppercase tracking-widest text-xs mb-6 block">About the Studio</span>
               <h2 className="text-4xl sm:text-5xl font-serif font-medium mb-8 leading-tight">
-                Crafting Beauty with <br />
-                <span className="italic">Precision & Passion.</span>
+                Neat Parting. Gentle Tension. <br />
+                <span className="italic">Built Around Healthy Hair.</span>
               </h2>
               <div className="space-y-6 text-white/70 leading-relaxed">
                 <p>
-                  At Black Diamond Braids & Weaves, we believe that your hair is your crown. Founded with a vision to provide premium, professional hair services to the Marietta community, we specialize in protective styles that don't just look amazing but also promote healthy hair growth.
+                  With over 9 years of hands-on braiding experience, <strong className="text-white">Black Diamond Braids</strong> was built for clients in Marietta who want crisp, long-lasting protective styles without sacrificing the health of their natural hair and edges.
                 </p>
                 <p>
-                  Our private, home-based studio offers a comfortable and intimate setting where artistry meets excellence. This personalized environment allows for a focused, one-on-one experience, ensuring that every braid, every stitch, and every weave is executed with meticulous attention to detail.
+                  Every appointment takes place in a calm, private, home-based studio—giving you dedicated one-on-one attention from start to finish. Standard synthetic braiding hair is provided and pre-prepped for your appointment so you can sit back, relax, and leave with a flawless finish.
                 </p>
-                <div className="grid grid-cols-2 gap-8 pt-6">
+                <div className="grid sm:grid-cols-2 gap-8 pt-6">
                   <div>
-                    <h4 className="text-white font-bold mb-2">Quality First</h4>
-                    <p className="text-sm">We use only the finest products and techniques to ensure longevity and hair health.</p>
+                    <h4 className="text-white font-bold mb-2">Healthy Tension & Edges</h4>
+                    <p className="text-sm">Clean, precision parting and gentle knotless feed-in technique designed to protect your hairline and promote growth.</p>
                   </div>
                   <div>
-                    <h4 className="text-white font-bold mb-2">Expert Stylists</h4>
-                    <p className="text-sm">Our team is continuously trained in the latest trends and traditional techniques.</p>
+                    <h4 className="text-white font-bold mb-2">1-on-1 Private Appointments</h4>
+                    <p className="text-sm">No crowded salon chairs or double-booking—your appointment time is reserved exclusively for you.</p>
                   </div>
                 </div>
               </div>
@@ -2189,15 +2453,15 @@ export default function App() {
             <div className="md:col-span-2 lg:col-span-1">
               <button 
                 onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                className="flex items-center gap-2 mb-6 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
+                className="flex items-center gap-2.5 mb-6 cursor-pointer group hover:scale-[1.02] active:scale-[0.98] transition-all duration-300"
               >
-                <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110">
-                  <Scissors className="text-white w-5 h-5" />
+                <div className="w-10 h-10 bg-[#ff0090] rounded-full flex items-center justify-center transition-transform group-hover:scale-110 shadow-md shadow-[#ff0090]/30">
+                  <DiamondEmblem className="text-white w-5 h-5" />
                 </div>
-                <span className="text-2xl font-serif font-bold text-white">Black Diamond</span>
+                <span className="text-2xl font-serif font-bold text-white">Black Diamond Braids</span>
               </button>
               <p className="text-white/60 max-w-md leading-relaxed">
-                Premium hair braiding and weaves in Marietta, GA. Dedicated to providing high-quality, professional services that protect your hair and enhance your natural beauty.
+                Luxury protective hair braiding in Marietta, GA. Specializing in knotless braids, boho knotless, stitch cornrows, and custom protective styles in a private 1-on-1 studio.
               </p>
             </div>
             <div>
@@ -2279,7 +2543,7 @@ export default function App() {
             </div>
           </div>
           <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/40">
-            <p>© 2026 Black Diamond Braids & Weaves. All rights reserved.</p>
+            <p>© 2026 Black Diamond Braids. All rights reserved.</p>
             <div className="flex gap-8">
               <button
                 onClick={() => setIsPrivacyModalOpen(true)}
@@ -2642,35 +2906,37 @@ export default function App() {
               </div>
               <div className="p-8 overflow-y-auto space-y-5 text-sm text-white/60 leading-relaxed scrollbar-hide">
                 <p>
-                  At <strong className="text-white">Black Diamond Braids & Weaves</strong>, your privacy is important to us. This policy explains what information we collect and how we use it.
+                  At <strong className="text-white">Black Diamond Braids</strong>, your privacy is important to us. This policy explains what information we collect and how we use it.
                 </p>
                 <div>
                   <h4 className="text-white font-bold mb-2">Information We Collect</h4>
                   <ul className="space-y-1 list-disc list-inside">
-                    <li>Name and email address (for booking appointments)</li>
+                    <li>Name, email address, and phone number (for booking appointments and sending SMS/email confirmations)</li>
+                    <li>Style preferences and intake details (hair length, braiding hair color, and prep confirmations)</li>
                     <li>Payment information (processed securely by Stripe — we never store your card details)</li>
-                    <li>Appointment history (to manage your bookings)</li>
+                    <li>Appointment history (to manage your bookings and courtesy reschedules)</li>
                   </ul>
                 </div>
                 <div>
                   <h4 className="text-white font-bold mb-2">How We Use Your Information</h4>
                   <ul className="space-y-1 list-disc list-inside">
                     <li>To confirm and manage your appointments</li>
-                    <li>To send booking confirmations and reminders by email</li>
+                    <li>To send booking confirmations, arrival instructions, and appointment updates via email and SMS/text message</li>
+                    <li>To communicate regarding custom style quotes or appointment questions</li>
                     <li>To process deposits securely via Stripe</li>
                   </ul>
                 </div>
                 <div>
                   <h4 className="text-white font-bold mb-2">We Do Not</h4>
                   <ul className="space-y-1 list-disc list-inside">
-                    <li>Sell or share your data with third parties</li>
+                    <li>Sell or share your personal data or phone number with third parties for marketing</li>
                     <li>Store payment card details on our servers</li>
-                    <li>Send unsolicited marketing emails</li>
+                    <li>Send unsolicited spam messages</li>
                   </ul>
                 </div>
                 <div>
                   <h4 className="text-white font-bold mb-2">Contact</h4>
-                  <p>For privacy questions, call us at <strong className="text-white">(555) 010-0000</strong> or visit our studio at 123 Example St, Marietta, GA 30067.</p>
+                  <p>For privacy questions, call or text us at <strong className="text-white">(555) 010-0000</strong> or visit our studio at 123 Example St, Marietta, GA 30067.</p>
                 </div>
                 <p className="text-white/30 text-xs">Last updated: March 2026</p>
               </div>
@@ -2922,6 +3188,74 @@ export default function App() {
               >
                 Great, thanks!
               </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Styled In-App Confirmation / Notice Modal */}
+      <AnimatePresence>
+        {dialogState && (
+          <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDialogState(null)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-pointer"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              role="dialog"
+              aria-modal="true"
+              data-testid="app-confirm-dialog"
+              className="relative w-full max-w-md bg-[#151515] rounded-[32px] p-8 border border-white/10 shadow-2xl space-y-6"
+            >
+              <div className="flex items-start gap-4">
+                <div className={cn(
+                  "w-12 h-12 rounded-2xl flex items-center justify-center shrink-0",
+                  dialogState.onConfirm ? "bg-red-500/10 text-red-400" : "bg-[#ff0090]/10 text-[#ff0090]"
+                )}>
+                  <AlertTriangle size={22} />
+                </div>
+                <div>
+                  <h4 className="text-xl font-serif font-medium text-white mb-2">{dialogState.title}</h4>
+                  <p className="text-sm text-white/65 leading-relaxed">{dialogState.message}</p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-3 pt-2">
+                {dialogState.onConfirm && (
+                  <button
+                    type="button"
+                    onClick={() => setDialogState(null)}
+                    data-testid="confirm-dialog-cancel"
+                    className="px-5 py-2.5 rounded-xl border border-white/10 text-xs font-bold text-white/70 hover:text-white hover:bg-white/5 transition-all"
+                  >
+                    Keep Appointment
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const handler = dialogState.onConfirm;
+                    setDialogState(null);
+                    if (handler) {
+                      await handler();
+                    }
+                  }}
+                  data-testid="confirm-dialog-accept"
+                  className={cn(
+                    "px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-all",
+                    dialogState.onConfirm
+                      ? "bg-red-500 hover:bg-red-600 shadow-lg shadow-red-500/20"
+                      : "bg-[#ff0090] hover:bg-[#ff1a9b] shadow-lg shadow-[#ff0090]/20"
+                  )}
+                >
+                  {dialogState.confirmLabel || 'OK'}
+                </button>
+              </div>
             </motion.div>
           </div>
         )}

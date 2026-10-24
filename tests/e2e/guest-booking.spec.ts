@@ -100,3 +100,55 @@ test('guest can select Small/Medium Knotless Braids, choose length, add boho for
   await expect(successModal).toContainText('Boho Curls (+$20.00)');
   await expect(successModal).toContainText('$240.00');
 });
+
+test('Large Boho Knotless charges $200 for Mid Back ($170 balance due) and Passion Twist renders required intake question', async ({ page }) => {
+  const bookingDate = await getNextBookableDate(page);
+
+  await openBookingModal(page);
+  const largeBohoOption = page.getByTestId('booking-modal').getByRole('button', { name: /Large Boho Knotless/i });
+  await expect(largeBohoOption).toContainText('$200');
+  await largeBohoOption.click();
+
+  const midBackBtn = page.getByTestId('booking-length-mid-back');
+  await expect(midBackBtn).toContainText('$200');
+  await midBackBtn.click();
+
+  await page.getByTestId('booking-continue-service').click();
+  await chooseBookingDate(page, bookingDate);
+  await chooseTime(page, '09:00 AM');
+  await page.getByTestId('booking-continue-date').click();
+
+  const modal = page.getByTestId('booking-modal');
+  await expect(modal.getByText('Total Service Price')).toBeVisible();
+  await expect(modal.getByText('$200')).toBeVisible();
+  await expect(modal.getByText('$170')).toBeVisible();
+
+  // Go back to Step 1 and select Passion Twist to verify required intake checkbox
+  await page.getByTestId('booking-back-to-date').click();
+  await page.getByTestId('booking-back-to-service').click();
+
+  const passionTwistOption = page.getByTestId('booking-modal').getByRole('button', { name: /Passion Twist/i });
+  await passionTwistOption.click();
+  await page.getByTestId('booking-continue-service').click();
+  await chooseBookingDate(page, bookingDate);
+  await chooseTime(page, '09:00 AM');
+  await page.getByTestId('booking-continue-date').click();
+
+  await fillBookingDetails(page, {
+    name: 'Passion Client',
+    email: 'passion-client@example.com',
+    phone: '4045550177',
+  });
+  await acceptDepositPolicyIfVisible(page);
+
+  const intakeCheckbox = page.getByTestId('booking-intake-bring_hair_confirm');
+  await expect(intakeCheckbox).toBeVisible();
+  await expect(page.getByTestId('booking-submit')).toBeDisabled();
+
+  await intakeCheckbox.check();
+  await expect(page.getByTestId('booking-submit')).toBeEnabled();
+  await page.getByTestId('booking-submit').click();
+
+  await expect(page.getByTestId('booking-success-modal')).toContainText('Booking Confirmed!');
+});
+

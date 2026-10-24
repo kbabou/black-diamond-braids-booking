@@ -8,6 +8,7 @@ import {
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
   getHairLengthExtraPriceCents,
+  getHairLengthPricing,
   getBohoExtraPriceCents,
   serviceSupportsBohoOption,
   calculateBalanceDueCents,
@@ -16,12 +17,16 @@ import {
   normalizeBusinessHours,
   normalizeHairLengthSelection,
   serviceSupportsHairLength,
+  syncDescriptionApproxDuration,
+  syncDescriptionHairLengthPrices,
   isCustomStyleService,
   MAX_RESCHEDULES_PER_BOOKING,
   DEFAULT_RESCHEDULE_WINDOW_HOURS,
   LATE_ARRIVAL_GRACE_MINUTES,
   canRescheduleBooking,
   isWithinRescheduleWindow,
+  sortServicesForSalonMenu,
+  getCleanServiceDescription,
 } from '../src/shared/bookingRules';
 
 test('hair length rules only apply to eligible services', () => {
@@ -167,7 +172,9 @@ test('consultation services are price-compatible with zero deposit and preserve 
   assert.equal(calculateBalanceDueCents(0), 0);
 });
 
-test('isCustomStyleService detects custom styles regardless of price ($50 or $0)', () => {
+test('isCustomStyleService detects custom styles regardless of price ($30 deposit, $50, or $0)', () => {
+  assert.equal(isCustomStyleService({ name: 'Custom / Other Style', price: 3000, category: 'Custom' }), true);
+  assert.equal(isServicePriceCompatibleWithDeposit(3000), true);
   assert.equal(isCustomStyleService({ name: 'Custom / Other Style', price: 5000, category: 'Custom' }), true);
   assert.equal(isCustomStyleService({ name: 'Custom / Other Style', price: 0, category: 'Custom' }), true);
   assert.equal(isCustomStyleService({ name: 'Any Other', price: 20000, category: 'Custom' }), true);
@@ -234,4 +241,143 @@ test('isWithinRescheduleWindow enforces 48-hour cutoff', () => {
   assert.equal(isWithinRescheduleWindow(twelveHoursAway, DEFAULT_RESCHEDULE_WINDOW_HOURS, now), false);
 });
 
+test('Large Boho Knotless variant pricing calculates $200 for Mid Back with $170 balance due', () => {
+  const largeBoho = {
+    id: 15,
+    name: 'Large Boho Knotless',
+    category: 'Knotless',
+    duration: 300,
+    price: 20000,
+    variants: [
+      { id: 1, service_id: 15, name: 'Mid Back', price: 20000, duration: 300, variant_type: 'hair_length' },
+      { id: 2, service_id: 15, name: 'Waist Length', price: 23000, duration: 360, variant_type: 'hair_length' },
+      { id: 3, service_id: 15, name: 'Butt Length', price: 26000, duration: 420, variant_type: 'hair_length' },
+    ],
+  };
+
+  // Mid Back: $200 total -> $30 deposit -> $170 balance due
+  const midBackPrice = getEffectivePriceCents(largeBoho, 'Mid Back');
+  assert.equal(midBackPrice, 20000);
+  assert.equal(calculateBalanceDueCents(midBackPrice), 17000);
+  assert.equal(formatCurrencyCents(calculateBalanceDueCents(midBackPrice)), '$170.00');
+
+  // Waist Length: $230 total -> $30 deposit -> $200 balance due
+  const waistPrice = getEffectivePriceCents(largeBoho, 'Waist Length');
+  assert.equal(waistPrice, 23000);
+  assert.equal(calculateBalanceDueCents(waistPrice), 20000);
+  assert.equal(formatCurrencyCents(calculateBalanceDueCents(waistPrice)), '$200.00');
+
+  // Butt Length: $260 total -> $30 deposit -> $230 balance due
+  const buttPrice = getEffectivePriceCents(largeBoho, 'Butt Length');
+  assert.equal(buttPrice, 26000);
+  assert.equal(calculateBalanceDueCents(buttPrice), 23000);
+  assert.equal(formatCurrencyCents(calculateBalanceDueCents(buttPrice)), '$230.00');
+});
+
+test('getHairLengthPricing and getEffectiveDurationMinutes anchor to service base price/duration even if DB variants are stale', () => {
+  // Simulates the exact production scenario where Large Boho Knotless base price was updated to $200 (20000) and duration to 270m,
+  // while DB variants still had old $185/$215/$245 (18500/21500/24500) and 300/360/420m.
+  const desyncedService = {
+    id: 15,
+    name: 'Large Boho Knotless',
+    category: 'Knotless',
+    duration: 270,
+    price: 20000,
+    variants: [
+      { id: 1, service_id: 15, name: 'Mid Back', price: 18500, duration: 300, variant_type: 'hair_length' },
+      { id: 2, service_id: 15, name: 'Waist Length', price: 21500, duration: 360, variant_type: 'hair_length' },
+      { id: 3, service_id: 15, name: 'Butt Length', price: 24500, duration: 420, variant_type: 'hair_length' },
+    ],
+  };
+
+  assert.equal(getEffectivePriceCents(desyncedService, 'Mid Back'), 20000);
+  assert.equal(getEffectivePriceCents(desyncedService, 'Waist Length'), 23000);
+  assert.equal(getEffectivePriceCents(desyncedService, 'Butt Length'), 26000);
+
+  assert.equal(getEffectiveDurationMinutes(desyncedService, 'Mid Back'), 270);
+  assert.equal(getEffectiveDurationMinutes(desyncedService, 'Waist Length'), 330);
+  assert.equal(getEffectiveDurationMinutes(desyncedService, 'Butt Length'), 390);
+});
+
+test('LENGTH_PRICE_PATTERN supports both Bud (b) and Butt (b) and syncDescriptionHairLengthPrices updates description text', () => {
+  const senegaleseTwist = {
+    name: 'Senegalese Twist',
+    category: 'Twists',
+    duration: 360,
+    price: 20000,
+    description: 'Classic Senegalese twists. Starting at $200 | Waist (w): $230 | Butt (b): $260.',
+  };
+
+  const pricing = getHairLengthPricing(senegaleseTwist);
+  assert.deepEqual(pricing, {
+    'Mid Back': 20000,
+    'Waist Length': 23000,
+    'Butt Length': 26000,
+  });
+
+  const updatedDesc = syncDescriptionHairLengthPrices(senegaleseTwist.description, {
+    'Mid Back': 21000,
+    'Waist Length': 24000,
+    'Butt Length': 27500,
+  });
+  assert.equal(
+    updatedDesc,
+    'Classic Senegalese twists. Starting at $210 | Waist (w): $240 | Butt (b): $275.',
+  );
+
+  assert.equal(
+    syncDescriptionApproxDuration(
+      'Alicia Keys inspired stitch cornrow style. Starting price — final price depends on size & pattern. Approx. 3h 20m session.',
+      210,
+    ),
+    'Alicia Keys inspired stitch cornrow style. Starting price — final price depends on size & pattern. Approx. 3h 30m session.',
+  );
+  assert.equal(
+    syncDescriptionApproxDuration(
+      'Stitch cornrows leading into a polished ponytail. Starting price — final price may vary. Approx. 3h 20m session.',
+      200,
+    ),
+    'Stitch cornrows leading into a polished ponytail. Starting price — final price may vary. Approx. 3h 20m session.',
+  );
+});
+
+test('sortServicesForSalonMenu orders Knotless first, Cornrows numerically, and Custom last', () => {
+  const unsorted = [
+    { name: 'Custom / Other Style', category: 'Custom' },
+    { name: '11–15 Stitch Cornrows', category: 'Cornrows' },
+    { name: '2 Stitch Cornrows', category: 'Cornrows' },
+    { name: 'Medium Knotless Braids', category: 'Knotless' },
+    { name: '6–7 Stitch Cornrows', category: 'Cornrows' },
+  ];
+
+  const sorted = sortServicesForSalonMenu(unsorted);
+  assert.deepEqual(
+    sorted.map((s) => s.name),
+    [
+      'Medium Knotless Braids',
+      '2 Stitch Cornrows',
+      '6–7 Stitch Cornrows',
+      '11–15 Stitch Cornrows',
+      'Custom / Other Style',
+    ],
+  );
+});
+
+test('getCleanServiceDescription removes redundant length and duration suffixes and enriches terse descriptions', () => {
+  assert.equal(
+    getCleanServiceDescription(
+      'Large knotless braids. Starting at $165 | Waist (w): $190 | Butt (b): $215.',
+      'Large Knotless Braids',
+    ),
+    'Lightweight, tension-free large knotless braids with clean, flat parting and natural movement.',
+  );
+
+  assert.equal(
+    getCleanServiceDescription(
+      'Alicia Keys inspired stitch cornrow style. Starting price — final price depends on size & pattern. Approx. 3h 20m session.',
+      'Alicia Keys Stitch',
+    ),
+    'Alicia Keys inspired stitch cornrow style. Starting price — final price depends on size & pattern.',
+  );
+});
 

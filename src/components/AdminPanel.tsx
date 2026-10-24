@@ -19,6 +19,7 @@ import {
   Star
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { getHairLengthPricing } from '../shared/bookingRules';
 import { io } from 'socket.io-client';
 
 const socket = io();
@@ -44,7 +45,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editingService, setEditingService] = useState<any>(null);
-  const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '' });
+  const [newService, setNewService] = useState<any>({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '', image_url: '' });
   const [newGalleryItem, setNewGalleryItem] = useState<any>({ title: '', image_url: '', category: 'Braids' });
   const [extendingBookingId, setExtendingBookingId] = useState<number | null>(null);
   const [reschedulingBookingId, setReschedulingBookingId] = useState<number | null>(null);
@@ -203,13 +204,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
 
   const handleAddService = async () => {
     try {
+      const payload: any = {
+        ...newService,
+        price: Math.round(Number(newService.price) * 100),
+      };
+      if (newService.has_length_pricing && Number.isFinite(Number(newService.waist_price)) && Number.isFinite(Number(newService.butt_price))) {
+        payload.waist_price = Math.round(Number(newService.waist_price) * 100);
+        payload.butt_price = Math.round(Number(newService.butt_price) * 100);
+      }
       const res = await fetch('/api/admin/services', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newService, price: newService.price * 100 })
+        body: JSON.stringify(payload)
       });
       if (res.ok) {
-        setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '' });
+        setNewService({ name: '', description: '', price: 0, duration: 60, category: 'Braids', hair_included: true, prep_instructions: '', image_url: '', has_length_pricing: false, waist_price: 30, butt_price: 60 });
         fetchData();
         onRefreshData();
       } else {
@@ -223,10 +232,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
 
   const handleUpdateService = async (id: number, service: any) => {
     try {
+      const payload: any = {
+        ...service,
+        price: Math.round(Number(service.price) * 100),
+      };
+      if (service.has_length_pricing && Number.isFinite(Number(service.waist_price)) && Number.isFinite(Number(service.butt_price))) {
+        payload.waist_price = Math.round(Number(service.waist_price) * 100);
+        payload.butt_price = Math.round(Number(service.butt_price) * 100);
+      }
       const res = await fetch(`/api/admin/services/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...service, price: Math.round(service.price * 100) })
+        body: JSON.stringify(payload)
       });
       if (res.ok) {
         setEditingService(null);
@@ -448,6 +465,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           {booking.hair_length && (
                             <p className="text-xs text-white/50 truncate">📏 {booking.hair_length}</p>
                           )}
+                          {Boolean(booking.has_boho) && (
+                            <p className="text-xs text-pink-300 font-medium truncate">✨ +Boho Curls Add-on (+$20)</p>
+                          )}
                           {booking.hair_color && (
                             <p className="text-xs text-white/50 truncate">🎨 Color: {booking.hair_color}</p>
                           )}
@@ -476,6 +496,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                             <span className="text-[10px] text-white/60 flex items-center gap-1">
                               ⏱ {booking.duration >= 60 ? `${Math.floor(booking.duration / 60)}h${booking.duration % 60 ? ` ${booking.duration % 60}m` : ''}` : `${booking.duration}m`}
                             </span>
+                            {Number(booking.service_price) > 0 && (
+                              <span className="text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full font-semibold">
+                                Total: ${(Number(booking.service_price) / 100).toFixed(0)} • Balance Due: ${(Number(booking.balance_due_cents ?? Math.max(Number(booking.service_price) - 3000, 0)) / 100).toFixed(0)}
+                              </span>
+                            )}
                             {booking.reschedule_count > 0 && (
                               <span className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
                                 Rescheduled ({booking.reschedule_count}x)
@@ -623,27 +648,75 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           onChange={e => setNewService({...newService, category: e.target.value})}
                           className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] appearance-none"
                         >
-                          <option value="Braids">Braids</option>
+                          <option value="Knotless">Knotless</option>
                           <option value="Cornrows">Cornrows</option>
+                          <option value="Fulani">Fulani</option>
                           <option value="Twists">Twists</option>
+                          <option value="Braids">Braids</option>
+                          <option value="Boho">Boho</option>
                           <option value="Weaves">Weaves</option>
                           <option value="Locs">Locs</option>
+                          <option value="Kids">Kids</option>
+                          <option value="Custom">Custom</option>
                           <option value="Other">Other</option>
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs text-white/50 mb-1 ml-1">Price ($)</label>
+                        <label className="block text-xs text-white/50 mb-1 ml-1">
+                          {newService.has_length_pricing ? 'Base / Mid Back Price ($)' : 'Price ($)'}
+                        </label>
                         <div className="relative">
                           <span className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 text-sm">$</span>
                           <input
                             type="number"
                             placeholder="150"
                             value={newService.price || ''}
-                            onChange={e => setNewService({...newService, price: Number(e.target.value)})}
+                            onChange={e => {
+                              const nextPrice = Number(e.target.value);
+                              const delta = nextPrice - Number(newService.price || 0);
+                              setNewService({
+                                ...newService,
+                                price: nextPrice,
+                                waist_price: newService.has_length_pricing
+                                  ? Math.max(nextPrice, Number(newService.waist_price ?? nextPrice + 30) + delta)
+                                  : nextPrice + 30,
+                                butt_price: newService.has_length_pricing
+                                  ? Math.max(nextPrice, Number(newService.butt_price ?? nextPrice + 60) + delta)
+                                  : nextPrice + 60,
+                              });
+                            }}
                             className="w-full bg-black border border-white/10 rounded-2xl pl-8 pr-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </div>
                       </div>
+                      {newService.has_length_pricing && (
+                        <>
+                          <div>
+                            <label className="block text-xs text-white/50 mb-1 ml-1">Waist Length ($)</label>
+                            <div className="relative">
+                              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 text-sm">$</span>
+                              <input
+                                type="number"
+                                value={newService.waist_price ?? Number(newService.price || 0) + 30}
+                                onChange={e => setNewService({ ...newService, waist_price: Number(e.target.value) })}
+                                className="w-full bg-black border border-white/10 rounded-2xl pl-8 pr-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-xs text-white/50 mb-1 ml-1">Butt Length ($)</label>
+                            <div className="relative">
+                              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 text-sm">$</span>
+                              <input
+                                type="number"
+                                value={newService.butt_price ?? Number(newService.price || 0) + 60}
+                                onChange={e => setNewService({ ...newService, butt_price: Number(e.target.value) })}
+                                className="w-full bg-black border border-white/10 rounded-2xl pl-8 pr-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                            </div>
+                          </div>
+                        </>
+                      )}
                       <div>
                         <label className="block text-xs text-white/50 mb-1 ml-1">Duration (minutes)</label>
                         <div className="relative">
@@ -674,12 +747,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                         />
                         Braiding hair included
                       </label>
+                      <label className="flex items-center gap-3 rounded-2xl bg-black border border-white/10 px-4 py-3 text-sm text-white/70">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(newService.has_length_pricing)}
+                          onChange={e => {
+                            const checked = e.target.checked;
+                            const base = Number(newService.price || 0);
+                            setNewService({
+                              ...newService,
+                              has_length_pricing: checked,
+                              waist_price: newService.waist_price ?? base + 30,
+                              butt_price: newService.butt_price ?? base + 60,
+                            });
+                          }}
+                          className="accent-[#ff0090]"
+                        />
+                        Length pricing (Mid Back / Waist / Butt)
+                      </label>
                     </div>
                     <textarea
                       placeholder="Prep instructions shown before booking"
                       value={newService.prep_instructions || ''}
                       onChange={e => setNewService({...newService, prep_instructions: e.target.value})}
                       className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] mb-4 h-20"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Real Client Photo URL (optional — leave blank for no image)"
+                      value={newService.image_url || ''}
+                      onChange={e => setNewService({...newService, image_url: e.target.value})}
+                      className="w-full bg-black border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090] mb-4"
                     />
                     <button 
                       onClick={handleAddService}
@@ -691,7 +789,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
 
                   {/* List Services */}
                   <div className="grid gap-4">
-                    {services.map(service => (
+                    {services.map(service => {
+                      const lengthPricing = getHairLengthPricing(service);
+                      const imgSrc = service.image_url ? String(service.image_url).trim() : '';
+                      return (
                       <div key={service.id} className="p-6 rounded-3xl bg-white/5 border border-white/5">
                         {editingService?.id === service.id ? (
                           <div className="space-y-3">
@@ -705,14 +806,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 />
                               </div>
                               <div>
-                                <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Price ($)</label>
+                                <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">
+                                  {editingService.has_length_pricing ? 'Base / Mid Back Price ($)' : 'Price ($)'}
+                                </label>
                                 <input
                                   type="number"
                                   value={editingService.price}
-                                  onChange={e => setEditingService({...editingService, price: Number(e.target.value)})}
+                                  onChange={e => {
+                                    const nextPrice = Number(e.target.value);
+                                    const delta = nextPrice - Number(editingService.price || 0);
+                                    setEditingService({
+                                      ...editingService,
+                                      price: nextPrice,
+                                      waist_price: editingService.has_length_pricing
+                                        ? Math.max(nextPrice, Number(editingService.waist_price || 0) + delta)
+                                        : editingService.waist_price,
+                                      butt_price: editingService.has_length_pricing
+                                        ? Math.max(nextPrice, Number(editingService.butt_price || 0) + delta)
+                                        : editingService.butt_price,
+                                    });
+                                  }}
                                   className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 />
                               </div>
+                              {editingService.has_length_pricing && (
+                                <>
+                                  <div>
+                                    <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Waist Length ($)</label>
+                                    <input
+                                      type="number"
+                                      value={editingService.waist_price}
+                                      onChange={e => setEditingService({...editingService, waist_price: Number(e.target.value)})}
+                                      className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Butt Length ($)</label>
+                                    <input
+                                      type="number"
+                                      value={editingService.butt_price}
+                                      onChange={e => setEditingService({...editingService, butt_price: Number(e.target.value)})}
+                                      className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                    />
+                                  </div>
+                                </>
+                              )}
                               <div>
                                 <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Duration (min)</label>
                                 <input
@@ -729,13 +867,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                   onChange={e => setEditingService({...editingService, category: e.target.value})}
                                   className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090] appearance-none"
                                 >
-                                  <option value="Braids">Braids</option>
-                                  <option value="Cornrows">Cornrows</option>
                                   <option value="Knotless">Knotless</option>
-                                  <option value="Boho">Boho</option>
+                                  <option value="Cornrows">Cornrows</option>
+                                  <option value="Fulani">Fulani</option>
                                   <option value="Twists">Twists</option>
+                                  <option value="Braids">Braids</option>
+                                  <option value="Boho">Boho</option>
                                   <option value="Weaves">Weaves</option>
                                   <option value="Locs">Locs</option>
+                                  <option value="Kids">Kids</option>
+                                  <option value="Custom">Custom</option>
                                   <option value="Other">Other</option>
                                 </select>
                               </div>
@@ -750,6 +891,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                 placeholder="Style description shown to customers..."
                               />
                             </div>
+                            <div>
+                              <label className="text-[10px] text-white/40 uppercase tracking-wider mb-1 block">Real Client Photo URL (Optional)</label>
+                              <input
+                                type="text"
+                                value={editingService.image_url || ''}
+                                onChange={e => setEditingService({...editingService, image_url: e.target.value})}
+                                className="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#ff0090]"
+                                placeholder="https://... (leave blank for no image)"
+                              />
+                            </div>
                             <div className="grid sm:grid-cols-2 gap-2">
                               <label className="flex items-center gap-2 rounded-xl bg-black border border-white/10 px-3 py-2 text-xs text-white/70">
                                 <input
@@ -759,6 +910,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                                   className="accent-[#ff0090]"
                                 />
                                 Hair included
+                              </label>
+                              <label className="flex items-center gap-2 rounded-xl bg-black border border-white/10 px-3 py-2 text-xs text-white/70">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(editingService.has_length_pricing)}
+                                  onChange={e => {
+                                    const checked = e.target.checked;
+                                    const base = Number(editingService.price || 0);
+                                    setEditingService({
+                                      ...editingService,
+                                      has_length_pricing: checked,
+                                      waist_price: editingService.waist_price ?? base + 30,
+                                      butt_price: editingService.butt_price ?? base + 60,
+                                    });
+                                  }}
+                                  className="accent-[#ff0090]"
+                                />
+                                Length pricing (Mid Back / Waist / Butt)
                               </label>
                             </div>
                             <div>
@@ -787,26 +956,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                             </div>
                           </div>
                         ) : (
-                          <div className="flex justify-between items-center">
-                            <div>
-                              <h4 className="font-bold text-white">{service.name}</h4>
-                              {/* FIXED: display human-readable duration */}
-                              <p className="text-xs text-white/40">
-                                {service.price > 0 ? `$${service.price / 100}` : 'Custom consultation'} •{' '}
-                                {(() => {
-                                  const h = Math.floor(service.duration / 60);
-                                  const m = service.duration % 60;
-                                  return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
-                                })()} •{' '}
-                                {service.category}
-                              </p>
-                              <div className="mt-2 flex flex-wrap gap-2">
-                                {service.hair_included === false && <span className="text-[10px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 uppercase tracking-wider">Bring hair</span>}
+                          <div className="flex justify-between items-start gap-4">
+                            <div className="flex items-start gap-4">
+                              {imgSrc && (
+                                <img
+                                  src={imgSrc}
+                                  alt={service.name}
+                                  loading="lazy"
+                                  className="w-16 h-16 rounded-2xl object-cover object-top shrink-0 border border-white/10 bg-black/40"
+                                />
+                              )}
+                              <div>
+                                <h4 className="font-bold text-white">{service.name}</h4>
+                                {/* FIXED: display human-readable duration */}
+                                <p className="text-xs text-white/40">
+                                  {service.price > 0 ? `$${service.price / 100}` : 'Custom consultation'} •{' '}
+                                  {(() => {
+                                    const h = Math.floor(service.duration / 60);
+                                    const m = service.duration % 60;
+                                    return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+                                  })()} •{' '}
+                                  {service.category}
+                                </p>
+                                {service.description && (
+                                  <p className="text-xs text-white/55 mt-1.5 leading-relaxed max-w-2xl">
+                                    {service.description}
+                                  </p>
+                                )}
+                                {lengthPricing && (
+                                  <p className="text-[11px] text-white/60 mt-1.5">
+                                    Mid Back: <strong className="text-white">${lengthPricing['Mid Back'] / 100}</strong> •{' '}
+                                    Waist: <strong className="text-white">${lengthPricing['Waist Length'] / 100}</strong> •{' '}
+                                    Butt: <strong className="text-white">${lengthPricing['Butt Length'] / 100}</strong>
+                                  </p>
+                                )}
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  {service.hair_included === false && <span className="text-[10px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 uppercase tracking-wider">Bring hair</span>}
+                                </div>
                               </div>
                             </div>
                             <div className="flex gap-2">
                               <button 
-                                onClick={() => setEditingService({ ...service, price: service.price / 100 })}
+                                onClick={() => {
+                                  const lp = getHairLengthPricing(service);
+                                  setEditingService({
+                                    ...service,
+                                    price: service.price / 100,
+                                    has_length_pricing: Boolean(lp),
+                                    waist_price: lp ? lp['Waist Length'] / 100 : undefined,
+                                    butt_price: lp ? lp['Butt Length'] / 100 : undefined,
+                                  });
+                                }}
                                 className="p-2 rounded-xl hover:bg-white/5 text-white/40 hover:text-white transition-all"
                               >
                                 <Edit2 size={16} />
@@ -821,7 +1021,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

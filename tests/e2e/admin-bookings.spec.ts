@@ -62,8 +62,8 @@ test('customer cancellation updates admin-visible booking status', async ({ page
   });
 
   await openAccountModal(page);
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByTestId('account-booking-card').filter({ hasText: '6–7 Stitch Cornrows' }).getByRole('button', { name: 'Cancel' }).click();
+  await page.getByTestId('confirm-dialog-accept').click();
   await expect(page.getByTestId('account-booking-card').filter({ hasText: '6–7 Stitch Cornrows' })).toHaveCount(0);
   await expect(
     page.getByTestId('account-booking-history-card').filter({ hasText: '6–7 Stitch Cornrows' }).getByTestId('account-booking-history-status'),
@@ -221,3 +221,74 @@ test('admin no-show blocks the customer from future online booking', async ({ pa
   const blockedBody = await blockedResponse.json();
   expect(blockedBody.error).toContain('Online booking is unavailable');
 });
+
+test('admin price update syncs to database variants, card description, and customer checkout total', async ({ page }) => {
+  const bookingDate = await getNextBookableDate(page);
+
+  await loginAs(page, 'admin', { email: 'admin@example.com', name: 'Salon Admin' });
+
+  const initialServices = await page.request.get('/api/services').then((r) => r.json());
+  const largeBoho = initialServices.find((s: any) => s.name === 'Large Boho Knotless');
+  expect(largeBoho).toBeTruthy();
+
+  try {
+    // Admin updates base price from $200 (20000) to $215 (21500)
+    const updateRes = await page.request.put(`/api/admin/services/${largeBoho.id}`, {
+      data: {
+        name: largeBoho.name,
+        description: largeBoho.description,
+        price: 21500,
+        duration: largeBoho.duration,
+        category: largeBoho.category,
+        hair_included: largeBoho.hair_included,
+        prep_instructions: largeBoho.prep_instructions,
+      },
+    });
+    expect(updateRes.ok()).toBeTruthy();
+
+    // Verify DB API reflects synced variants and description
+    const updatedServices = await page.request.get('/api/services').then((r) => r.json());
+    const updatedLargeBoho = updatedServices.find((s: any) => s.id === largeBoho.id);
+    expect(updatedLargeBoho.price).toBe(21500);
+    expect(updatedLargeBoho.description).toContain('Starting at $215 | Waist (w): $245 | Butt (b): $275');
+
+    const midVar = updatedLargeBoho.variants.find((v: any) => v.name === 'Mid Back');
+    const waistVar = updatedLargeBoho.variants.find((v: any) => v.name === 'Waist Length');
+    const buttVar = updatedLargeBoho.variants.find((v: any) => v.name === 'Butt Length');
+    expect(midVar.price).toBe(21500);
+    expect(waistVar.price).toBe(24500);
+    expect(buttVar.price).toBe(27500);
+
+    // Verify customer checkout uses the new synced price ($245 for Waist Length -> $215 balance due)
+    await page.goto('/');
+    await page.getByTestId('open-booking').click();
+    await page.getByTestId(`booking-service-${largeBoho.id}`).click();
+    await page.getByTestId('booking-length-waist-length').click();
+    await page.getByTestId('booking-continue-service').click();
+    await page.getByTestId(`booking-day-${bookingDate}`).click();
+    await page.getByTestId('booking-time-09-00').click();
+    await page.getByTestId('booking-continue-date').click();
+
+    const modal = page.getByTestId('booking-modal');
+    await expect(modal).toContainText('Total Service Price');
+    await expect(modal).toContainText('$245');
+    await expect(modal).toContainText('Remaining Balance Due at Service');
+    await expect(modal).toContainText('$215');
+  } finally {
+    // Restore original $200 price
+    await page.request.put(`/api/admin/services/${largeBoho.id}`, {
+      data: {
+        name: largeBoho.name,
+        description: largeBoho.description,
+        price: 20000,
+        waist_price: 23000,
+        butt_price: 26000,
+        duration: largeBoho.duration,
+        category: largeBoho.category,
+        hair_included: largeBoho.hair_included,
+        prep_instructions: largeBoho.prep_instructions,
+      },
+    });
+  }
+});
+

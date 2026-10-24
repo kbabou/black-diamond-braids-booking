@@ -38,10 +38,52 @@ type ServiceVariantLike = {
 };
 
 const LENGTH_PRICE_PATTERN =
-  /Waist\s*\(w\)\s*:\s*\$(\d+(?:\.\d{1,2})?)\s*\|\s*Bud\s*\((?:b|bt|butt)\)\s*:\s*\$(\d+(?:\.\d{1,2})?)/i;
+  /Waist(?:\s*\(w\))?\s*:\s*\$(\d+(?:\.\d{1,2})?)\s*\|\s*(?:Bud|Butt)(?:\s*\((?:b|bt|butt)\))?\s*:\s*\$(\d+(?:\.\d{1,2})?)/i;
+
+const DESCRIPTION_FULL_PRICE_PATTERN =
+  /Starting at\s*\$?(?:\d+(?:\.\d{1,2})?)?\s*\|\s*(Waist(?:\s*\(w\))?)\s*:\s*\$?(?:\d+(?:\.\d{1,2})?)?\s*\|\s*((?:Bud|Butt)(?:\s*\((?:b|bt|butt)\))?)\s*:\s*\$?(?:\d+(?:\.\d{1,2})?)?/i;
 
 function dollarsToCents(value: string): number {
   return Math.round(Number.parseFloat(value) * 100);
+}
+
+function formatWholeOrDecimalDollars(cents: number): string {
+  const dollars = cents / 100;
+  return Number.isInteger(dollars) ? String(dollars) : dollars.toFixed(2);
+}
+
+export function syncDescriptionHairLengthPrices(
+  description: string | null | undefined,
+  pricing: HairLengthPricing | null | undefined,
+): string {
+  const text = String(description || '');
+  if (!pricing || !DESCRIPTION_FULL_PRICE_PATTERN.test(text)) {
+    return text;
+  }
+  return text.replace(
+    DESCRIPTION_FULL_PRICE_PATTERN,
+    (_, waistLabel, buttLabel) => {
+      const normalizedButtLabel = String(buttLabel).replace(/^Bud/i, 'Butt');
+      return `Starting at $${formatWholeOrDecimalDollars(pricing['Mid Back'])} | ${waistLabel}: $${formatWholeOrDecimalDollars(pricing['Waist Length'])} | ${normalizedButtLabel}: $${formatWholeOrDecimalDollars(pricing['Butt Length'])}`;
+    },
+  );
+}
+
+const APPROX_SESSION_DURATION_PATTERN = /Approx\.\s*\d+h(?:\s*\d+m)?\s*session\./i;
+
+export function syncDescriptionApproxDuration(
+  description: string | null | undefined,
+  durationMinutes: number | null | undefined,
+): string {
+  const text = String(description || '');
+  const mins = Number(durationMinutes);
+  if (!Number.isFinite(mins) || mins <= 0 || !APPROX_SESSION_DURATION_PATTERN.test(text)) {
+    return text;
+  }
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const formatted = h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+  return text.replace(APPROX_SESSION_DURATION_PATTERN, `Approx. ${formatted} session.`);
 }
 
 function parseVariants(service: ServiceLike | null | undefined): ServiceVariantLike[] {
@@ -86,27 +128,46 @@ export function getHairLengthPricing(
   if (!service) return null;
 
   const basePrice = Number(service.price);
+  const hasValidBasePrice = Number.isFinite(basePrice) && basePrice > 0;
   const variantMap = getHairLengthVariants(service);
   if (variantMap) {
-    const pricing = HAIR_LENGTH_OPTIONS.reduce((acc, option) => {
-      const price = Number(variantMap.get(option)?.price);
-      acc[option] = Number.isFinite(price) && price > 0 ? price : basePrice;
-      return acc;
-    }, {} as HairLengthPricing);
+    const rawMid = Number(variantMap.get('Mid Back')?.price);
+    const rawWaist = Number(variantMap.get('Waist Length')?.price);
+    const rawButt = Number(variantMap.get('Butt Length')?.price);
 
-    if (
-      pricing['Mid Back'] > 0 &&
-      pricing['Waist Length'] >= pricing['Mid Back'] &&
-      pricing['Butt Length'] >= pricing['Waist Length']
-    ) {
-      return pricing;
+    const anchorMid = hasValidBasePrice
+      ? basePrice
+      : (Number.isFinite(rawMid) && rawMid > 0 ? rawMid : 0);
+
+    if (anchorMid > 0) {
+      const referenceMid = Number.isFinite(rawMid) && rawMid > 0 ? rawMid : anchorMid;
+      const waistDelta = Number.isFinite(rawWaist) && rawWaist >= referenceMid
+        ? rawWaist - referenceMid
+        : 3000;
+      const buttDelta = Number.isFinite(rawButt) && rawButt >= referenceMid + waistDelta
+        ? rawButt - referenceMid
+        : Math.max(waistDelta, 6000);
+
+      const pricing: HairLengthPricing = {
+        'Mid Back': anchorMid,
+        'Waist Length': anchorMid + waistDelta,
+        'Butt Length': anchorMid + buttDelta,
+      };
+
+      if (
+        pricing['Mid Back'] > 0 &&
+        pricing['Waist Length'] >= pricing['Mid Back'] &&
+        pricing['Butt Length'] >= pricing['Waist Length']
+      ) {
+        return pricing;
+      }
     }
   }
 
   const description = String(service.description || '');
   const match = description.match(LENGTH_PRICE_PATTERN);
 
-  if (!Number.isFinite(basePrice) || basePrice <= 0 || !match) {
+  if (!hasValidBasePrice || !match) {
     return null;
   }
 
@@ -130,11 +191,21 @@ function getHairLengthDurations(service: ServiceLike | null | undefined): HairLe
     return null;
   }
 
+  const rawMidDuration = Number(variantMap.get('Mid Back')?.duration);
+  const referenceMidDuration = Number.isFinite(rawMidDuration) && rawMidDuration > 0
+    ? rawMidDuration
+    : baseDuration;
+
   const durations = HAIR_LENGTH_OPTIONS.reduce((acc, option) => {
-    const duration = Number(variantMap.get(option)?.duration);
-    acc[option] = Number.isFinite(duration) && duration > 0
-      ? duration
-      : baseDuration + LENGTH_EXTRA_MINUTES[option];
+    if (option === 'Mid Back') {
+      acc[option] = baseDuration;
+      return acc;
+    }
+    const rawDuration = Number(variantMap.get(option)?.duration);
+    const delta = Number.isFinite(rawDuration) && rawDuration >= referenceMidDuration
+      ? rawDuration - referenceMidDuration
+      : LENGTH_EXTRA_MINUTES[option];
+    acc[option] = baseDuration + delta;
     return acc;
   }, {} as HairLengthDurations);
 
@@ -332,5 +403,105 @@ export function isWithinRescheduleWindow(
   const appointmentTime = new Date(bookingDate).getTime();
   if (!Number.isFinite(appointmentTime)) return false;
   return appointmentTime - now >= windowHours * 60 * 60 * 1000;
+}
+
+const SALON_CATEGORY_ORDER: Record<string, number> = {
+  knotless: 1,
+  cornrows: 2,
+  fulani: 3,
+  twists: 4,
+  braids: 5,
+  kids: 6,
+  custom: 7,
+};
+
+const SALON_SERVICE_PRIORITY: Record<string, number> = {
+  'Small Knotless Braids': 10,
+  'Small/Medium Knotless Braids': 11,
+  'Medium Knotless Braids': 12,
+  'Large Knotless Braids': 13,
+  'Jumbo Knotless Braids': 14,
+  'Small Boho Knotless': 20,
+  'Medium Boho Knotless': 21,
+  'Large Boho Knotless': 22,
+  'Jumbo Boho Knotless': 23,
+  '2 Stitch Cornrows': 30,
+  '4–5 Stitch Braids': 31,
+  '6–7 Stitch Cornrows': 32,
+  '8–10 Stitch Cornrows': 33,
+  '11–15 Stitch Cornrows': 34,
+  'Alicia Keys Stitch (16-21)': 35,
+  'Alicia Keys Stitch (16–21)': 35,
+  'Alicia Keys Stitch': 35,
+  'Stitch Ponytail': 36,
+  'Large Braided Pony': 37,
+  'Men Braids': 38,
+  'Fulani Braids': 40,
+  'Medium Fulani Braids': 41,
+  'Small Fulani Braids': 42,
+  'Boho Fulani Braids': 43,
+  'Senegalese Twist': 50,
+  'Passion Twist': 51,
+  'Kinky Twists': 52,
+  'Medium Box Braids': 60,
+  'Boho Bob': 61,
+  'Miracle Knots': 62,
+  'Crochet': 63,
+  'Kids Styles (Ages 7–12)': 70,
+  'Kids Styles (Ages 6-12)': 71,
+  'Custom / Other Style': 80,
+};
+
+export function sortServicesForSalonMenu<T extends { name?: string | null; category?: string | null }>(services: T[]): T[] {
+  return [...services].sort((a, b) => {
+    const nameA = String(a.name || '').trim();
+    const nameB = String(b.name || '').trim();
+    const prioA = SALON_SERVICE_PRIORITY[nameA];
+    const prioB = SALON_SERVICE_PRIORITY[nameB];
+
+    if (prioA !== undefined && prioB !== undefined) {
+      return prioA - prioB;
+    }
+
+    const catA = SALON_CATEGORY_ORDER[String(a.category || '').trim().toLowerCase()] ?? 50;
+    const catB = SALON_CATEGORY_ORDER[String(b.category || '').trim().toLowerCase()] ?? 50;
+    if (catA !== catB) {
+      return catA - catB;
+    }
+
+    if (prioA !== undefined) return -1;
+    if (prioB !== undefined) return 1;
+
+    return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+const RICH_STYLE_DESCRIPTIONS: Record<string, string> = {
+  'Large Knotless Braids': 'Lightweight, tension-free large knotless braids with clean, flat parting and natural movement.',
+  'Medium Knotless Braids': 'Our signature medium knotless braids — the ideal balance of fullness, versatility, and scalp comfort.',
+  'Medium Boho Knotless': 'Medium knotless braids blended with soft, flowing boho curls for an effortless goddess finish.',
+  'Large Boho Knotless': 'Large tension-free knotless braids accented with loose boho curly pieces throughout.',
+  'Senegalese Twist': 'Smooth, sleek two-strand rope twists with a polished, protective finish and natural drape.',
+  '6–7 Stitch Cornrows': '6–7 crisp stitch cornrows with precision feed-in parting for a clean, everyday protective look.',
+};
+
+export function getCleanServiceDescription(
+  description: string | null | undefined,
+  serviceName?: string | null,
+): string {
+  const cleanName = String(serviceName || '').trim();
+  if (!description) {
+    return RICH_STYLE_DESCRIPTIONS[cleanName] || 'Professional protective braiding tailored to your look.';
+  }
+  const cleaned = description
+    .replace(/\s*Starting at \$\d+(?:\.\d{1,2})?\s*\|\s*Waist\s*\(w\):\s*\$\d+(?:\.\d{1,2})?\s*\|\s*(?:Bud|Butt)\s*\(b\):\s*\$\d+(?:\.\d{1,2})?\.?/gi, '')
+    .replace(/\s*Price depends on length\.?/gi, '')
+    .replace(/\s*Approx\.\s*(?:\d+h(?:\s*\d+m)?|\d+m)\s*session\.?/gi, '')
+    .trim();
+
+  if (RICH_STYLE_DESCRIPTIONS[cleanName] && cleaned.length < 48) {
+    return RICH_STYLE_DESCRIPTIONS[cleanName];
+  }
+  return cleaned || description.trim();
 }
 
