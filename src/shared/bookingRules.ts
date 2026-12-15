@@ -319,12 +319,89 @@ export function isValidTimeString(value: unknown): value is string {
   return typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
 }
 
+type BusinessHoursDay = { start: string; latest_start?: string; end: string; active: boolean };
+
+const salonDateFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: SALON_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const salonOffsetFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: SALON_TIMEZONE, timeZoneName: 'longOffset',
+});
+
+export function getSalonDateKey(date: Date): string {
+  const parts = salonDateFormatter.formatToParts(date);
+  const part = (type: 'year' | 'month' | 'day') => parts.find((entry) => entry.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function salonTimeOnDate(dateKey: string, time: string): number {
+  const wallTime = `${dateKey}T${time}:00`;
+  const offsetAt = (date: Date) => salonOffsetFormatter.formatToParts(date)
+    .find((part) => part.type === 'timeZoneName')?.value.slice(3) || 'Z';
+  const estimate = new Date(`${wallTime}${offsetAt(new Date(`${wallTime}Z`))}`);
+  // Check the offset at the actual local time in case it changed on this date.
+  return Date.parse(`${wallTime}${offsetAt(estimate)}`);
+}
+
+export function getBookingDayHours(dateKey: string, day?: BusinessHoursDay) {
+  if (!day?.active) return null;
+
+  const latestStart = day.latest_start || day.end;
+  return {
+    opensAt: salonTimeOnDate(dateKey, day.start),
+    closesAt: salonTimeOnDate(dateKey, day.end),
+    latestStartAt: salonTimeOnDate(dateKey, latestStart),
+    fivePm: salonTimeOnDate(dateKey, '17:00'),
+    sixPm: salonTimeOnDate(dateKey, '18:00'),
+    allowsFivePm: latestStart >= '16:00',
+  };
+}
+
+export function fitsBookingHours(
+  startsAt: number,
+  durationMinutes: number,
+  closingBufferMinutes: number,
+  hours: ReturnType<typeof getBookingDayHours>,
+  staffChange = false,
+): boolean {
+  if (!hours) return false;
+
+  const inFivePmHour = startsAt >= hours.fivePm && startsAt < hours.sixPm;
+  const eligibleForFivePm = inFivePmHour && hours.allowsFivePm && durationMinutes > 0 && durationMinutes <= 240;
+  const withinConfiguredStart = startsAt <= hours.latestStartAt;
+  const respectsLatestStart = staffChange
+    ? withinConfiguredStart || eligibleForFivePm
+    : startsAt < hours.sixPm && (inFivePmHour ? eligibleForFivePm : withinConfiguredStart);
+  const endsAt = startsAt + (durationMinutes + closingBufferMinutes) * 60_000;
+
+  return respectsLatestStart && startsAt >= hours.opensAt && endsAt <= hours.closesAt;
+}
+
+export function getBookingStartTimes(
+  dateKey: string,
+  day: BusinessHoursDay | undefined,
+  durationMinutes: number,
+  bufferMinutes: number,
+  now = Date.now(),
+): number[] {
+  const hours = getBookingDayHours(dateKey, day);
+  if (!hours) return [];
+
+  const starts: number[] = [];
+  for (let time = hours.opensAt; time < hours.closesAt; time += 60 * 60_000) {
+    if (time > now && fitsBookingHours(time, durationMinutes, bufferMinutes, hours)) {
+      starts.push(time);
+    }
+  }
+  return starts;
+}
+
 export function normalizeBusinessHours(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
 
-  const normalized: Record<number, { start: string; latest_start: string; end: string; active: boolean }> = {};
+  const normalized: Record<number, Required<BusinessHoursDay>> = {};
 
   for (let day = 0; day <= 6; day += 1) {
     const rawDay = (value as Record<string, unknown>)[String(day)] ?? (value as Record<number, unknown>)[day];

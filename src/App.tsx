@@ -41,13 +41,16 @@ import {
   DEPOSIT_DISPLAY,
   DEPOSIT_POLICY_LABEL,
   HAIR_LENGTH_OPTIONS,
+  SALON_TIMEZONE,
   calculateBalanceDueCents,
   formatCurrencyCents,
+  getBookingStartTimes,
   getBohoExtraPriceCents,
   getEffectivePriceCents,
   getEffectiveDurationMinutes,
   getHairLengthExtraPriceCents,
   getHairLengthPricing,
+  getSalonDateKey,
   normalizeHairLengthSelection,
   serviceSupportsBohoOption,
   serviceSupportsHairLength,
@@ -56,6 +59,13 @@ import {
   getCleanServiceDescription,
 } from './shared/bookingRules';
 import type { HairLengthOption } from './shared/bookingRules';
+
+const bookingTimeLabel = new Intl.DateTimeFormat('en-US', {
+  timeZone: SALON_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: true,
+});
+const bookingTimeId = new Intl.DateTimeFormat('en-US', {
+  timeZone: SALON_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 
 const DiamondEmblem = ({ className = "w-5 h-5" }: { className?: string }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
@@ -107,14 +117,14 @@ export default function App() {
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [bookingStep, setBookingStep] = useState(1);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successMode, setSuccessMode] = useState<'confirmed' | 'requested'>('confirmed');
   const [successBooking, setSuccessBooking] = useState<any>(null);
   const [manageBooking, setManageBooking] = useState<any>(null);
   const [isManageModalOpen, setIsManageModalOpen] = useState(false);
   const [manageRescheduleDate, setManageRescheduleDate] = useState<Date | null>(null);
-  const [manageRescheduleTime, setManageRescheduleTime] = useState<string | null>(null);
+  const [manageRescheduleTime, setManageRescheduleTime] = useState<number | null>(null);
   const [manageRescheduleError, setManageRescheduleError] = useState('');
   const [isManageRescheduling, setIsManageRescheduling] = useState(false);
   const [user, setUser] = useState<any>(null);
@@ -491,14 +501,7 @@ export default function App() {
     const token = tokenFromUrl || manageBooking.manage_token;
     if (!token) return;
 
-    const [time, period] = manageRescheduleTime.split(' ');
-    const [hours, minutes] = time.split(':');
-    let h = parseInt(hours, 10);
-    if (period === 'PM' && h < 12) h += 12;
-    if (period === 'AM' && h === 12) h = 0;
-
-    const nextDate = new Date(manageRescheduleDate);
-    nextDate.setHours(h, parseInt(minutes, 10), 0, 0);
+    const nextDate = new Date(manageRescheduleTime);
 
     setIsManageRescheduling(true);
     setManageRescheduleError('');
@@ -725,15 +728,7 @@ export default function App() {
 
     setIsBookingLoading(true);
     try {
-      const [time, period] = selectedTime.split(' ');
-      const [hours, minutes] = time.split(':');
-      let h = parseInt(hours);
-      if (period === 'PM' && h < 12) h += 12;
-      if (period === 'AM' && h === 12) h = 0;
-
-      const dateObj = new Date(bookingDate);
-      dateObj.setHours(h, parseInt(minutes), 0, 0);
-      const isoDate = dateObj.toISOString();
+      const isoDate = new Date(selectedTime).toISOString();
 
       const response = await fetch('/api/create-checkout-session', {
         method: 'POST',
@@ -881,91 +876,22 @@ export default function App() {
     }
   };
 
-  // Helper: parse a time slot string like "09:00 AM" into a Date on the given date
-  const parseSlotToDate = (dateBase: Date, timeStr: string): Date => {
-    const [time, period] = timeStr.split(' ');
-    const [hStr, mStr] = time.split(':');
-    let h = parseInt(hStr, 10);
-    const m = parseInt(mStr, 10);
-    if (period === 'PM' && h < 12) h += 12;
-    if (period === 'AM' && h === 12) h = 0;
-    const d = new Date(dateBase);
-    d.setHours(h, m, 0, 0);
-    return d;
-  };
-
+  const businessHours = settings.business_hours;
+  const studioToday = new Date(`${getSalonDateKey(new Date())}T00:00:00`);
   const timeSlots = useMemo(() => {
-    if (!bookingDate || !settings.business_hours) {
-      return ['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM',
-        '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM',
-        '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM'];
-    }
+    if (!bookingDate) return [];
+    return getBookingStartTimes(
+      format(bookingDate, 'yyyy-MM-dd'), businessHours?.[bookingDate.getDay()], effectiveDuration, bufferMinutes,
+    );
+  }, [bookingDate, businessHours, effectiveDuration, bufferMinutes]);
 
-    const dayOfWeek = bookingDate.getDay();
-    const dayConfig = settings.business_hours[dayOfWeek];
-    if (!dayConfig || !dayConfig.active) return [];
-
-    const [startH, startM] = dayConfig.start.split(':').map(Number);
-    const [latestStartH, latestStartM] = (dayConfig.latest_start || dayConfig.end).split(':').map(Number);
-    const [endH, endM] = dayConfig.end.split(':').map(Number);
-
-    // Build slots anchored to bookingDate (not today's date) to avoid DST/date bugs
-    const slotBase = new Date(bookingDate);
-    slotBase.setHours(startH, startM, 0, 0);
-    const latestBookingStart = new Date(bookingDate);
-    latestBookingStart.setHours(latestStartH, latestStartM, 0, 0);
-    const slotEnd = new Date(bookingDate);
-    slotEnd.setHours(endH, endM, 0, 0);
-
-    const now = new Date();
-    const slots: string[] = [];
-    const serviceDurationMs = (effectiveDuration + bufferMinutes) * 60 * 1000;
-
-    while (slotBase < slotEnd) {
-      const slotFinishTime = slotBase.getTime() + serviceDurationMs;
-      const isPast = slotBase <= now;
-      const respectsLatestStart = slotBase.getTime() <= latestBookingStart.getTime();
-      // FIXED: slot is only valid if the ENTIRE service fits within business hours
-      const fitsInHours = slotFinishTime <= slotEnd.getTime();
-
-      if (!isPast && respectsLatestStart && fitsInHours) {
-        slots.push(slotBase.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
-      }
-      slotBase.setHours(slotBase.getHours() + 1);
-    }
-    return slots;
-  }, [bookingDate, effectiveDuration, bufferMinutes, settings]);
-
+  const manageDuration = Number(manageBooking?.duration || 0);
   const manageTimeSlots = useMemo(() => {
-    if (!manageRescheduleDate || !settings.business_hours || !manageBooking?.duration) return [];
-
-    const dayOfWeek = manageRescheduleDate.getDay();
-    const dayConfig = settings.business_hours[dayOfWeek];
-    if (!dayConfig || !dayConfig.active) return [];
-
-    const [startH, startM] = dayConfig.start.split(':').map(Number);
-    const [latestStartH, latestStartM] = (dayConfig.latest_start || dayConfig.end).split(':').map(Number);
-    const [endH, endM] = dayConfig.end.split(':').map(Number);
-    const slotBase = new Date(manageRescheduleDate);
-    slotBase.setHours(startH, startM, 0, 0);
-    const latestBookingStart = new Date(manageRescheduleDate);
-    latestBookingStart.setHours(latestStartH, latestStartM, 0, 0);
-    const slotEnd = new Date(manageRescheduleDate);
-    slotEnd.setHours(endH, endM, 0, 0);
-    const now = new Date();
-    const durationMs = (Number(manageBooking.duration) + bufferMinutes) * 60 * 1000;
-    const slots: string[] = [];
-
-    while (slotBase < slotEnd) {
-      const slotFinishTime = slotBase.getTime() + durationMs;
-      if (slotBase > now && slotBase <= latestBookingStart && slotFinishTime <= slotEnd.getTime()) {
-        slots.push(slotBase.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
-      }
-      slotBase.setHours(slotBase.getHours() + 1);
-    }
-
-    return slots;
-  }, [manageRescheduleDate, manageBooking?.duration, bufferMinutes, settings]);
+    if (!manageRescheduleDate || !manageDuration) return [];
+    return getBookingStartTimes(
+      format(manageRescheduleDate, 'yyyy-MM-dd'), businessHours?.[manageRescheduleDate.getDay()], manageDuration, bufferMinutes,
+    );
+  }, [manageRescheduleDate, businessHours, manageDuration, bufferMinutes]);
 
   // ADDED: Show loading spinner while initial data loads
   if (isInitialLoading) {
@@ -1806,7 +1732,7 @@ export default function App() {
                             renderDayContents={(day, date) => (
                               <span data-testid={date ? `booking-day-${format(date, 'yyyy-MM-dd')}` : undefined}>{day}</span>
                             )}
-                            minDate={new Date()}
+                            minDate={studioToday}
                             dateFormat="MMMM d, yyyy"
                             showMonthDropdown={false}
                             showYearDropdown={false}
@@ -1822,15 +1748,13 @@ export default function App() {
                         
                         {bookingDate && (
                           <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-                            <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times</p>
+                            <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times (ET)</p>
                             <div className="rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-xs text-white/50">
                               Times must fit the full <span className="font-semibold text-white">~{formatDuration(effectiveDuration)}</span> appointment plus studio buffer.
                               If a later booking or blocked slot starts before that window ends, that earlier start time will also be unavailable.
                             </div>
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
-                              {timeSlots.map(time => {
-                                // Use parseSlotToDate helper — avoids locale-dependent string parsing
-                                const slotStart = parseSlotToDate(bookingDate, time).getTime();
+                              {timeSlots.map(slotStart => {
                                 const slotEnd = slotStart + (effectiveDuration + bufferMinutes) * 60 * 1000;
 
                                 const isBooked = bookedSlots.some(bs => {
@@ -1843,20 +1767,20 @@ export default function App() {
 
                                 return (
                                   <button
-                                    key={time}
+                                    key={slotStart}
                                     disabled={isBooked}
-                                    onClick={() => setSelectedTime(time)}
-                                    data-testid={`booking-time-${format(parseSlotToDate(bookingDate, time), 'HH-mm')}`}
+                                    onClick={() => setSelectedTime(slotStart)}
+                                    data-testid={`booking-time-${bookingTimeId.format(slotStart).replace(':', '-')}`}
                                     className={cn(
                                       "py-3 px-2 rounded-2xl border text-[10px] sm:text-xs font-bold transition-all duration-300 hover:scale-[1.05] active:scale-[0.95]",
-                                      selectedTime === time
+                                      selectedTime === slotStart
                                         ? "bg-[#ff0090] border-[#ff0090] text-white shadow-lg shadow-[#ff0090]/20 scale-105"
                                         : isBooked 
                                           ? "border-white/5 bg-white/5 text-white/10 cursor-not-allowed"
                                           : "border-white/5 bg-white/5 text-white/60 hover:border-[#ff0090]/40 hover:bg-white/10"
                                     )}
                                   >
-                                    {time}
+                                    {bookingTimeLabel.format(slotStart)}
                                   </button>
                                 );
                               })}
@@ -2735,7 +2659,8 @@ export default function App() {
                                   month: 'short', 
                                   day: 'numeric', 
                                   hour: 'numeric', 
-                                  minute: '2-digit' 
+                                  minute: '2-digit',
+                                  timeZone: SALON_TIMEZONE,
                                 })}
                               </span>
                               <span className="flex items-center gap-1.5 text-xs text-white/40">
@@ -2826,7 +2751,8 @@ export default function App() {
                                     day: 'numeric',
                                     year: 'numeric',
                                     hour: 'numeric',
-                                    minute: '2-digit'
+                                    minute: '2-digit',
+                                    timeZone: SALON_TIMEZONE,
                                   })}
                                 </span>
                                 <span className="flex items-center gap-1.5 text-xs text-white/40">
@@ -2980,7 +2906,7 @@ export default function App() {
               </div>
               <div className="p-8 space-y-5">
                 <div className="rounded-2xl bg-black/30 border border-white/10 p-4 space-y-2 text-sm text-white/70">
-                  <p><span className="text-white font-bold">Date:</span> {new Date(manageBooking.booking_date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
+                  <p><span className="text-white font-bold">Date:</span> {new Date(manageBooking.booking_date).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: SALON_TIMEZONE })} ET</p>
                   <p><span className="text-white font-bold">Status:</span> {manageBooking.status}</p>
                   {manageBooking.hair_length && <p><span className="text-white font-bold">Length:</span> {manageBooking.hair_length}</p>}
                   {manageBooking.hair_color && <p><span className="text-white font-bold">Color:</span> {manageBooking.hair_color}</p>}
@@ -3048,7 +2974,7 @@ export default function App() {
                               setManageRescheduleTime(null);
                               setManageRescheduleError('');
                             }}
-                            minDate={new Date()}
+                            minDate={studioToday}
                             dateFormat="MMMM d, yyyy"
                             placeholderText="Choose a new date"
                             filterDate={(date) => {
@@ -3059,9 +2985,9 @@ export default function App() {
                           />
                           {manageRescheduleDate && (
                             <div className="grid grid-cols-3 gap-2">
-                              {manageTimeSlots.map((time) => {
-                                const slotStart = parseSlotToDate(manageRescheduleDate, time).getTime();
-                                const slotEnd = slotStart + (Number(manageBooking.duration) + bufferMinutes) * 60 * 1000;
+                              <p className="col-span-3 text-xs text-white/50">Available Times (ET)</p>
+                              {manageTimeSlots.map((slotStart) => {
+                                const slotEnd = slotStart + (manageDuration + bufferMinutes) * 60 * 1000;
                                 const isBooked = bookedSlots.some((slot) => {
                                   if (Number(slot.id) === Number(manageBooking.id)) return false;
                                   const existingStart = new Date(slot.booking_date).getTime();
@@ -3071,23 +2997,23 @@ export default function App() {
 
                                 return (
                                   <button
-                                    key={time}
+                                    key={slotStart}
                                     type="button"
                                     disabled={isBooked}
                                     onClick={() => {
-                                      setManageRescheduleTime(time);
+                                      setManageRescheduleTime(slotStart);
                                       setManageRescheduleError('');
                                     }}
                                     className={cn(
                                       "py-2 px-2 rounded-xl border text-[11px] font-bold transition-all",
-                                      manageRescheduleTime === time
+                                      manageRescheduleTime === slotStart
                                         ? "bg-[#ff0090] border-[#ff0090] text-white"
                                         : isBooked
                                           ? "border-white/5 bg-white/5 text-white/20 cursor-not-allowed"
                                           : "border-white/10 bg-white/5 text-white/70 hover:border-[#ff0090]/50"
                                     )}
                                   >
-                                    {time}
+                                    {bookingTimeLabel.format(slotStart)}
                                   </button>
                                 );
                               })}
@@ -3159,7 +3085,7 @@ export default function App() {
               {successBooking && (
                 <div className="mb-6 rounded-2xl bg-black/30 border border-white/10 p-4 text-left text-sm text-white/70 space-y-2">
                   <p><span className="text-white font-bold">Service:</span> {successBooking.serviceName}</p>
-                  <p><span className="text-white font-bold">Time:</span> {new Date(successBooking.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET</p>
+                  <p><span className="text-white font-bold">Time:</span> {new Date(successBooking.date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: SALON_TIMEZONE })} ET</p>
                   {successBooking.hasBoho && (
                     <p className="text-pink-300"><span className="text-white font-bold">Add-on:</span> Boho Curls (+$20.00)</p>
                   )}

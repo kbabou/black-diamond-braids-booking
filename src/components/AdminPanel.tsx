@@ -1262,10 +1262,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onRefre
                         );
                       })}
                       <p className="text-xs text-white/35 leading-relaxed">
-                        <span className="font-semibold text-white/60">Latest Start</span> is the last time a new appointment can begin.
-                        <span className="font-semibold text-white/60"> End</span> is when all work must be finished.
-                        Example: set <span className="font-semibold text-white/60">Latest Start</span> to <span className="font-semibold text-white/60">06:00 PM</span> and
-                        <span className="font-semibold text-white/60"> End</span> to <span className="font-semibold text-white/60">09:00 PM</span> if you want clients to finish late but never start after 6.
+                        <span className="font-semibold text-white/60">Latest Start</span> sets the usual cutoff.
+                        On open days with a cutoff of 4 p.m. or later, customers can start appointments of up to four hours from 5:00 to 5:59 p.m. if they fit before closing.
+                        Online appointments must start before 6 p.m. Eastern. <span className="font-semibold text-white/60">End</span> is the studio closing time.
                       </p>
                     </div>
                   </div>

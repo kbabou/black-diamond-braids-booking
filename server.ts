@@ -23,11 +23,14 @@ import {
   DEPOSIT_DISPLAY,
   DEPOSIT_POLICY_LABEL,
   calculateBalanceDueCents,
+  fitsBookingHours,
   formatCurrencyCents,
+  getBookingDayHours,
   getBohoExtraPriceCents,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
   getHairLengthPricing,
+  getSalonDateKey,
   isServicePriceCompatibleWithDeposit,
   normalizeBusinessHours,
   normalizeHairLengthSelection,
@@ -1918,50 +1921,30 @@ function isSlotAvailable(
     excludeSessionId?: string;
     excludeBookingId?: number | string | null;
     allowBufferAfterBusinessHours?: boolean;
+    staffChange?: boolean;
   },
 ) {
   const date = new Date(dateStr);
   const requestedStart = date.getTime();
   if (isNaN(requestedStart)) return false;
-  const bufferMins = getBufferMinutes();
-  const requestedEnd = requestedStart + (durationMins + bufferMins) * 60 * 1000;
 
   // Check business hours
   const settingsRow = db.prepare("SELECT value FROM settings WHERE key = 'business_hours'").get() as any;
-  if (settingsRow) {
-    try {
-      const businessHours = normalizeBusinessHours(JSON.parse(settingsRow.value));
-      if (!businessHours) return false;
-      const dayOfWeek = date.getDay();
-      const dayConfig = businessHours[dayOfWeek];
+  if (!settingsRow) return false;
 
-      if (!dayConfig || !dayConfig.active) return false;
-
-      const [startH, startM] = dayConfig.start.split(':').map(Number);
-      const [latestStartH, latestStartM] = dayConfig.latest_start.split(':').map(Number);
-      const [endH, endM] = dayConfig.end.split(':').map(Number);
-
-      const dayStart = new Date(date);
-      dayStart.setHours(startH, startM, 0, 0);
-      const latestBookingStart = new Date(date);
-      latestBookingStart.setHours(latestStartH, latestStartM, 0, 0);
-      const dayEnd = new Date(date);
-      dayEnd.setHours(endH, endM, 0, 0);
-
-      const serviceEnd = requestedStart + durationMins * 60 * 1000;
-      const businessHoursEnd = options?.allowBufferAfterBusinessHours ? serviceEnd : requestedEnd;
-
-      if (
-        requestedStart < dayStart.getTime() ||
-        requestedStart > latestBookingStart.getTime() ||
-        businessHoursEnd > dayEnd.getTime()
-      ) {
-        return false;
-      }
-    } catch (e) {
-      console.error("Error parsing business hours in isSlotAvailable", e);
+  try {
+    const businessHours = normalizeBusinessHours(JSON.parse(settingsRow.value));
+    if (!businessHours) return false;
+    const dateKey = getSalonDateKey(date);
+    const dayOfWeek = new Date(dateKey).getUTCDay();
+    const hours = getBookingDayHours(dateKey, businessHours[dayOfWeek]);
+    const closingBufferMins = options?.allowBufferAfterBusinessHours ? 0 : getBufferMinutes();
+    if (!fitsBookingHours(requestedStart, durationMins, closingBufferMins, hours, options?.staffChange)) {
       return false;
     }
+  } catch (e) {
+    console.error("Error parsing business hours in isSlotAvailable", e);
+    return false;
   }
 
   return !hasScheduleConflict(dateStr, durationMins, options);
@@ -2395,7 +2378,9 @@ app.post("/api/admin/bookings/:id/reschedule", authenticateAdmin, (req, res) => 
   if (new Date(date).getTime() <= Date.now()) {
     return res.status(400).json({ error: "New appointment time must be in the future" });
   }
-  if (!isSlotAvailable(date, booking.duration, { excludeBookingId: booking.id, allowBufferAfterBusinessHours: true })) {
+  if (!isSlotAvailable(date, booking.duration, {
+    excludeBookingId: booking.id, allowBufferAfterBusinessHours: true, staffChange: true,
+  })) {
     return res.status(409).json({ error: "That time is no longer available." });
   }
 
@@ -2963,7 +2948,7 @@ app.post("/api/admin/bookings/:id/extend", authenticateAdmin, (req, res) => {
   }
 
   const newDuration = booking.duration + extraMinutes;
-  if (!isSlotAvailable(booking.booking_date, newDuration, { excludeBookingId: booking.id })) {
+  if (!isSlotAvailable(booking.booking_date, newDuration, { excludeBookingId: booking.id, staffChange: true })) {
     return res.status(409).json({ error: "Cannot extend this booking into an occupied or unavailable time slot." });
   }
 
@@ -3039,7 +3024,7 @@ app.put("/api/admin/bookings/:id", authenticateAdmin, async (req, res) => {
     status !== 'cancelled' &&
     nextBookingType === 'appointment' &&
     (oldStatus === 'cancelled' || booking.booking_type === 'request') &&
-    !isSlotAvailable(booking.booking_date, booking.duration, { excludeBookingId: booking.id })
+    !isSlotAvailable(booking.booking_date, booking.duration, { excludeBookingId: booking.id, staffChange: true })
   ) {
     return res.status(409).json({ error: "This appointment can no longer be reactivated because the slot is unavailable." });
   }

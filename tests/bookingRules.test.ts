@@ -5,8 +5,12 @@ import {
   DEPOSIT_BASE_AMOUNT_CENTS,
   DEPOSIT_AMOUNT_CENTS,
   BOHO_ADDON_PRICE_CENTS,
+  fitsBookingHours,
+  getBookingDayHours,
+  getBookingStartTimes,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
+  getSalonDateKey,
   getHairLengthExtraPriceCents,
   getHairLengthPricing,
   getBohoExtraPriceCents,
@@ -165,6 +169,39 @@ test('business hours normalization rejects malformed schedules', () => {
   assert.equal(valid?.[1].start, '09:00');
   assert.equal(valid?.[1].latest_start, '16:00');
   assert.equal(invalid, null);
+});
+
+test('the 5 p.m. hour is open to appointments of at most four hours in studio time', () => {
+  const day = { start: '09:00', latest_start: '16:00', end: '23:00', active: true };
+  const summer = getBookingDayHours('2027-07-08', day);
+  const winter = getBookingDayHours('2027-01-07', day);
+  const summerTime = (time: string) => Date.parse(`2027-07-08T${time}-04:00`);
+
+  assert.equal(fitsBookingHours(summerTime('16:00:00'), 300, 0, summer), true);
+  assert.equal(fitsBookingHours(summerTime('16:01:00'), 240, 0, summer), false);
+  assert.equal(fitsBookingHours(summerTime('17:00:00'), 240, 0, summer), true);
+  assert.equal(fitsBookingHours(summerTime('17:00:00'), 241, 0, summer), false);
+  assert.equal(fitsBookingHours(summerTime('17:59:59'), 240, 0, summer), true);
+  assert.equal(fitsBookingHours(Date.parse('2027-01-07T22:00:00Z'), 240, 0, winter), true);
+  assert.equal(getSalonDateKey(new Date('2027-01-08T02:59:00Z')), '2027-01-07');
+
+  const laterCutoff = getBookingDayHours('2027-07-08', { ...day, latest_start: '20:00' });
+  assert.equal(fitsBookingHours(summerTime('17:59:00'), 241, 0, laterCutoff), false);
+  assert.equal(fitsBookingHours(summerTime('18:00:00'), 60, 0, laterCutoff), false);
+});
+
+test('late appointments still respect closing, buffer, earlier cutoffs, and closed days', () => {
+  const day = { start: '09:30', latest_start: '16:00', end: '22:00', active: true };
+  const date = '2027-07-08';
+  const fiveThirty = Date.parse('2027-07-08T21:30:00Z');
+  const hours = getBookingDayHours(date, day);
+  assert.equal(fitsBookingHours(fiveThirty, 240, 30, hours), true);
+  assert.equal(fitsBookingHours(fiveThirty, 240, 31, hours), false);
+  assert.equal(fitsBookingHours(fiveThirty, 240, 0, getBookingDayHours(date, { ...day, end: '21:00' })), false);
+  assert.equal(fitsBookingHours(fiveThirty, 240, 0, getBookingDayHours(date, { ...day, latest_start: '15:00' })), false);
+  assert.deepEqual(getBookingStartTimes(date, { ...day, active: false }, 240, 0, 0), []);
+  assert.equal(getBookingStartTimes(date, day, 240, 0, 0).at(-1), fiveThirty);
+  assert.equal(getBookingStartTimes(date, day, 241, 0, 0).at(-1), Date.parse('2027-07-08T19:30:00Z'));
 });
 
 test('consultation services are price-compatible with zero deposit and preserve zero balance due', () => {
