@@ -1,0 +1,125 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display", serif;
+  --color-primary: #ff0090;
+  --color-primary-hover: #ff33a3;
+  --color-bg-dark: #0a0a0a;
+  --color-surface: #151515;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  
+  body {
+    @apply bg-[#0a0a0a] text-white;
+  }
+
+  button, 
+  [role="button"],
+  a {
+    @apply cursor-pointer;
+  }
+
+  button:disabled,
+  [role="button"]:disabled {
+    @apply cursor-not-allowed;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.04);
+  }
+}
+
+@utility scrollbar-hide {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.react-datepicker, .react-datepicker__month-container, .react-datepicker__time-list {
+  @apply scrollbar-hide;
+}
+
+.react-datepicker {
+  font-family: inherit !important;
+  border: 1px solid rgba(255, 0, 144, 0.2) !important;
+  border-radius: 24px !important;
+  padding: 1rem !important;
+  background-color: #151515 !important;
+  color: white !important;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5) !important;
+}
+
+.react-datepicker__header {
+  background-color: transparent !important;
+  border-bottom: none !important;
+}
+
+.react-datepicker__current-month, .react-datepicker__day-name, .react-datepicker__day {
+  color: white !important;
+}
+
+.react-datepicker__day:hover {
+  background-color: rgba(255, 0, 144, 0.2) !important;
+  border-radius: 12px !important;
+}
+
+.react-datepicker__day--selected {
+  background-color: #ff0090 !important;
+  border-radius: 12px !important;
+  color: white !important;
+}
+
+/* Mobile-friendly calendar sizing */
+@media (max-width: 640px) {
+  .react-datepicker {
+    width: 100% !important;
+    padding: 0.75rem !important;
+    border-radius: 16px !important;
+  }
+
+  .react-datepicker__month-container {
+    width: 100% !important;
+  }
+
+  .react-datepicker__day, .react-datepicker__day-name {
+    width: 2.5rem !important;
+    height: 2.5rem !important;
+    line-height: 2.5rem !important;
+    font-size: 0.95rem !important;
+    margin: 0.1rem !important;
+  }
+
+  .react-datepicker__current-month {
+    font-size: 1rem !important;
+    margin-bottom: 0.5rem !important;
+  }
+}
+
+/* Inactive/closed days styling */
+.react-datepicker__day--excluded {
+  color: rgba(255, 255, 255, 0.15) !important;
+  cursor: not-allowed !important;
+  text-decoration: line-through !important;
+}
+
+.react-datepicker__day--excluded:hover {
+  background-color: transparent !important;
+}
