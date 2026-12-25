@@ -134,6 +134,8 @@ export default function App() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [myBookings, setMyBookings] = useState<any[]>([]);
   const [bookedSlots, setBookedSlots] = useState<any[]>([]);
+  const [hasLoadedSlots, setHasLoadedSlots] = useState(false);
+  const [isRetryingTimes, setIsRetryingTimes] = useState(false);
   const [gallery, setGallery] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
   const [authEmail, setAuthEmail] = useState('');
@@ -205,6 +207,7 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setBookedSlots(data);
+        setHasLoadedSlots(true);
       }
     } catch (err) {}
   };
@@ -236,6 +239,12 @@ export default function App() {
       const res = await fetch('/api/settings');
       if (res.ok) setSettings(await res.json());
     } catch (err) {}
+  };
+
+  const retryOpenTimes = async () => {
+    setIsRetryingTimes(true);
+    await Promise.all([fetchBookedSlots(), fetchSettings()]);
+    setIsRetryingTimes(false);
   };
 
   useEffect(() => {
@@ -914,6 +923,8 @@ export default function App() {
     }
     return null;
   }, [bookingStep, hasOpenTime]);
+  // Without the booked times every day would look open, so the calendar waits for them.
+  const openTimesFailed = !hasLoadedSlots || !businessHours;
   const bookingDayIsFull = Boolean(bookingDate && !hasOpenTime(bookingDate));
   const selectedTimeIsOpen = selectedTime !== null
     && !isStartTimeTaken(selectedTime, effectiveDuration, bufferMinutes, bookedSlots);
@@ -936,7 +947,7 @@ export default function App() {
       <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
         <div className="text-center">
           <div className="w-12 h-12 border-[3px] border-[#ff0090] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-white/40 text-sm font-medium">Loading Black Diamond Braids...</p>
+          <p className="text-white/60 text-sm font-medium">Loading Black Diamond Braids...</p>
         </div>
       </div>
     );
@@ -1006,7 +1017,7 @@ export default function App() {
               </button>
             </div>
 
-            <button className="md:hidden p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90" onClick={() => setIsMenuOpen(true)}>
+            <button className="md:hidden p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90" onClick={() => setIsMenuOpen(true)} aria-label="Open menu">
               <Menu size={24} />
             </button>
           </div>
@@ -1036,7 +1047,7 @@ export default function App() {
                 </div>
                 <span className="text-xl font-serif font-bold text-white group-hover:text-[#ff0090] transition-colors">Black Diamond Braids</span>
               </button>
-              <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90">
+              <button onClick={() => setIsMenuOpen(false)} aria-label="Close menu" className="p-2 text-white hover:bg-white/10 rounded-full transition-all duration-300 hover:scale-110 active:scale-90">
                 <X size={24} />
               </button>
             </div>
@@ -1300,12 +1311,12 @@ export default function App() {
                         {service.price === 0 ? "TBD" : formatPrice(service.price)}
                       </span>
                       {isCustomCard && service.price > 0 && (
-                        <span className="text-[10px] text-white/45 uppercase tracking-wider mt-1 block">
+                        <span className="text-[10px] text-white/60 uppercase tracking-wider mt-1 block">
                           Deposit • Quote Required
                         </span>
                       )}
                       {lengthPricing && (
-                        <span className="text-[10px] text-white/45 uppercase tracking-wider mt-1 block">
+                        <span className="text-[10px] text-white/60 uppercase tracking-wider mt-1 block">
                           Starting • Mid Back
                         </span>
                       )}
@@ -1330,7 +1341,7 @@ export default function App() {
                       </span>
                     </div>
                   )}
-                  <div className="pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-white/45">
+                  <div className="pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-white/60">
                     <span className="flex items-center gap-1.5">
                       <Clock size={14} className="text-[#ff0090]/80" />
                       {formatDuration(service.duration)}
@@ -1454,7 +1465,7 @@ export default function App() {
                     </div>
                   </div>
                   {/* UPDATED: $30 flat deposit + non-refundable notice */}
-                  <div className="text-xs text-white/40 leading-relaxed space-y-1">
+                  <div className="text-xs text-white/60 leading-relaxed space-y-1">
                     <p>A <strong className="text-white">{DEPOSIT_DISPLAY}</strong> charge is required to secure paid bookings: {DEPOSIT_POLICY_LABEL}. The remaining balance is due at your appointment and may be paid by {BALANCE_PAYMENT_METHODS}.</p>
                     <p className="text-amber-400/60 font-semibold">Deposits are non-refundable under all circumstances.</p>
                   </div>
@@ -1605,7 +1616,7 @@ export default function App() {
                           {/* Hair Length — only for applicable styles */}
                           {serviceSupportsHairLength(selectedService) && (
                             <div>
-                              <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Hair Length</p>
+                              <p className="text-xs font-bold uppercase tracking-widest text-white/60 mb-3">Hair Length</p>
                               <div className="grid grid-cols-3 gap-2">
                                 {HAIR_LENGTH_OPTIONS.map(len => {
                                   const extraPrice = getHairLengthExtraPriceCents(selectedService, len);
@@ -1633,7 +1644,7 @@ export default function App() {
                                   );
                                 })}
                               </div>
-                              <p className="text-[10px] text-white/30 mt-2 pl-1">
+                              <p className="text-[10px] text-white/60 mt-2 pl-1">
                                 {selectedLength
                                   ? `Estimated total: ${formatPrice(effectiveServicePrice)} • Estimated time: ~${formatDuration(effectiveDuration)}`
                                   : 'Choose a hair length to see your exact total and appointment time.'}
@@ -1685,9 +1696,10 @@ export default function App() {
 
                           {/* Hair Color */}
                           <div>
-                            <p className="text-xs font-bold uppercase tracking-widest text-white/40 mb-3">Braiding Hair Color</p>
+                            <p className="text-xs font-bold uppercase tracking-widest text-white/60 mb-3">Braiding Hair Color</p>
                             <div className="relative">
                               <select
+                                aria-label="Braiding hair color"
                                 value={selectedColor}
                                 onChange={e => {
                                   const nextColor = e.target.value;
@@ -1700,20 +1712,21 @@ export default function App() {
                                   <option key={c.code} value={c.code}>{c.label}</option>
                                 ))}
                               </select>
-                              <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-white/40">▼</div>
+                              <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-white/60">▼</div>
                             </div>
                             {selectedColor === 'MIX' && (
                               <div className="mt-3">
-                                <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40 mb-2">
+                                <label htmlFor="booking-mix-color" className="block text-[10px] font-bold uppercase tracking-widest text-white/60 mb-2">
                                   Mix Color Details
                                 </label>
                                 <textarea
+                                  id="booking-mix-color"
                                   value={mixColorDetails}
                                   onChange={(e) => setMixColorDetails(e.target.value)}
                                   placeholder="Type the exact mix color you want, for example: 1B with 30 highlights"
                                   className="w-full min-h-[96px] p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none text-white resize-none"
                                 />
-                                <p className="text-[10px] text-white/30 mt-2 pl-1">
+                                <p className="text-[10px] text-white/60 mt-2 pl-1">
                                   Tell us the exact blend so we can match your look.
                                 </p>
                               </div>
@@ -1740,6 +1753,7 @@ export default function App() {
                         <button 
                           onClick={() => setBookingStep(1)}
                           data-testid="booking-back-to-service"
+                          aria-label="Back to styles"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                         >
                           <ArrowLeft size={20} />
@@ -1760,6 +1774,21 @@ export default function App() {
                           )}
                         </div>
                       </div>
+                      {openTimesFailed ? (
+                        <div role="alert" className="rounded-2xl border border-white/10 bg-white/5 p-5 space-y-4">
+                          <p className="text-sm text-white/80">
+                            We couldn't load the open times. Check your connection and try again, or call or text the studio to book.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={retryOpenTimes}
+                            disabled={isRetryingTimes}
+                            className="px-5 py-3 rounded-xl border border-white/20 text-sm font-bold text-white hover:bg-white/10 transition-all disabled:opacity-50"
+                          >
+                            {isRetryingTimes ? 'Trying again...' : 'Try again'}
+                          </button>
+                        </div>
+                      ) : (
                       <div className="flex flex-col gap-6">
                         <div className="w-full">
                           <DatePicker
@@ -1787,7 +1816,7 @@ export default function App() {
                         
                         {bookingDate && (
                           <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-                            <p className="text-xs font-bold text-white/40 uppercase tracking-widest">Available Times (ET)</p>
+                            <p className="text-xs font-bold text-white/60 uppercase tracking-widest">Available Times (ET)</p>
                             <div className="rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-xs text-white/50">
                               Times must fit the full <span className="font-semibold text-white">~{formatDuration(effectiveDuration)}</span> appointment plus studio buffer.
                               If a later booking or blocked slot starts before that window ends, that earlier start time will also be unavailable.
@@ -1824,8 +1853,9 @@ export default function App() {
                           </div>
                         )}
                       </div>
+                      )}
                       <button 
-                        disabled={!bookingDate || !selectedTimeIsOpen}
+                        disabled={openTimesFailed || !bookingDate || !selectedTimeIsOpen}
                         onClick={() => setBookingStep(3)}
                         data-testid="booking-continue-date"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 mt-4 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
@@ -1841,6 +1871,7 @@ export default function App() {
                         <button 
                           onClick={() => setBookingStep(2)}
                           data-testid="booking-back-to-date"
+                          aria-label="Back to date and time"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                         >
                           <ArrowLeft size={20} />
@@ -1849,11 +1880,12 @@ export default function App() {
                       </div>
                       <div className="space-y-4">
                         <div>
-                          <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Full Name</label>
+                          <label htmlFor="booking-name" className="text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 block">Full Name</label>
                           <input
                             type="text"
                             value={customerName}
                             onChange={(e) => setCustomerName(e.target.value)}
+                            id="booking-name"
                             data-testid="booking-name"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="Jane Doe"
@@ -1861,11 +1893,12 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Email Address</label>
+                          <label htmlFor="booking-email" className="text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 block">Email Address</label>
                           <input
                             type="email"
                             value={customerEmail}
                             onChange={(e) => setCustomerEmail(e.target.value)}
+                            id="booking-email"
                             data-testid="booking-email"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="jane@example.com"
@@ -1874,17 +1907,18 @@ export default function App() {
                         </div>
                         {/* ADDED: Phone number field */}
                         <div>
-                          <label className="text-xs font-bold uppercase tracking-wider text-white/40 mb-1.5 block">Phone Number</label>
+                          <label htmlFor="booking-phone" className="text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 block">Phone Number</label>
                           <input
                             type="tel"
                             value={customerPhone}
                             onChange={(e) => setCustomerPhone(e.target.value)}
+                            id="booking-phone"
                             data-testid="booking-phone"
                             className="w-full p-4 rounded-2xl bg-black border border-white/10 focus:border-[#ff0090] outline-none transition-all text-white"
                             placeholder="(404) 555-0123"
                             autoComplete="tel"
                           />
-                          <p className="text-[10px] text-white/30 mt-1 pl-1">We may text you for appointment details or confirmation.</p>
+                          <p className="text-[10px] text-white/60 mt-1 pl-1">We may text you for appointment details or confirmation.</p>
                         </div>
                       </div>
 
@@ -1929,11 +1963,12 @@ export default function App() {
                               </label>
                             ) : (
                               <div key={question.question_key}>
-                                <label className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
+                                <label htmlFor={`booking-intake-${question.question_key}`} className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
                                   {question.label}
                                   {Boolean(question.required) && <span className="text-[#ff0090] font-bold ml-1">*</span>}
                                 </label>
                                 <input
+                                  id={`booking-intake-${question.question_key}`}
                                   type="text"
                                   value={String(intakeResponses[question.question_key] || '')}
                                   onChange={(e) =>
@@ -2008,7 +2043,7 @@ export default function App() {
                                 <span className="text-sm font-bold">Deposit Due Today</span>
                                 <span className="font-bold text-lg">{DEPOSIT_DISPLAY}</span>
                               </div>
-                              <p className="text-[10px] text-white/40 mt-0.5">{DEPOSIT_POLICY_LABEL} (non-refundable)</p>
+                              <p className="text-[10px] text-white/60 mt-0.5">{DEPOSIT_POLICY_LABEL} (non-refundable)</p>
                               
                               <div className="flex justify-between items-center text-xs text-white/80 pt-2 border-t border-white/5 mt-2">
                                 <span className="font-semibold">Remaining Balance Due at Service</span>
@@ -2016,7 +2051,7 @@ export default function App() {
                                   {selectedServiceIsCustom ? 'Quoted Total − $30 Deposit' : formatPrice(balanceDueCents)}
                                 </span>
                               </div>
-                              <p className="text-[10px] text-white/40 mt-0.5">Payable upon arrival via {BALANCE_PAYMENT_METHODS}.</p>
+                              <p className="text-[10px] text-white/60 mt-0.5">Payable upon arrival via {BALANCE_PAYMENT_METHODS}.</p>
                             </>
                           ) : (
                             <div className="flex justify-between items-center py-1">
@@ -2040,10 +2075,11 @@ export default function App() {
                             </div>
 
                             <div>
-                              <label className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
-                                Style Description / Reference Details <span className="text-white/30 text-[10px] lowercase font-normal">(optional)</span>
+                              <label htmlFor="booking-custom-style-notes" className="text-xs font-bold uppercase tracking-wider text-white/50 mb-1.5 block">
+                                Style Description / Reference Details <span className="text-white/60 text-[10px] lowercase font-normal">(optional)</span>
                               </label>
                               <textarea
+                                id="booking-custom-style-notes"
                                 value={customStyleNotes}
                                 onChange={(e) => setCustomStyleNotes(e.target.value)}
                                 data-testid="booking-custom-style-notes"
@@ -2138,6 +2174,7 @@ export default function App() {
                             setBookingStep(3);
                           }}
                           data-testid="booking-back-to-details"
+                          aria-label="Back to your details"
                           className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:scale-110 active:scale-90"
                           disabled={isCheckoutConfirming}
                         >
@@ -2145,7 +2182,7 @@ export default function App() {
                         </button>
                         <div>
                           <h4 className="text-xl font-bold text-white">Secure Payment</h4>
-                          <p className="text-xs text-white/45 mt-1">Pay your deposit without leaving Black Diamond Braids.</p>
+                          <p className="text-xs text-white/60 mt-1">Pay your deposit without leaving Black Diamond Braids.</p>
                         </div>
                       </div>
 
@@ -2270,7 +2307,7 @@ export default function App() {
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <h3 className="font-bold text-white">{review.name}</h3>
-                      <p className="text-xs text-white/40">{review.label}</p>
+                      <p className="text-xs text-white/60">{review.label}</p>
                     </div>
                     <div className="flex text-[#ff0090] shrink-0">
                       {[1, 2, 3, 4, 5].map((i) => (
@@ -2283,7 +2320,7 @@ export default function App() {
                   </p>
                 </div>
                 <div className="pt-3 border-t border-white/5 flex items-center justify-between text-[11px]">
-                  <span className="text-white/40 uppercase tracking-wider font-semibold">Style Booked</span>
+                  <span className="text-white/60 uppercase tracking-wider font-semibold">Style Booked</span>
                   <span className="text-[#ff0090] font-bold">{review.style}</span>
                 </div>
               </motion.article>
@@ -2489,8 +2526,8 @@ export default function App() {
                     };
                     return (
                       <li key={day} className="grid grid-cols-[2.75rem_1fr] items-center gap-3">
-                        <span className={cn("font-medium", cfg.active ? "text-white/70" : "text-white/20")}>{day}</span>
-                        <span className={cn("text-right whitespace-nowrap", cfg.active ? "" : "italic text-white/20")}>
+                        <span className={cn("font-medium", cfg.active ? "text-white/70" : "text-white/60")}>{day}</span>
+                        <span className={cn("text-right whitespace-nowrap", cfg.active ? "" : "italic text-white/60")}>
                           {cfg.active ? `${fmt(cfg.start)} – ${fmt(cfg.end)}` : 'Closed'}
                         </span>
                       </li>
@@ -2502,7 +2539,7 @@ export default function App() {
               </ul>
             </div>
           </div>
-          <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/40">
+          <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-white/60">
             <p>© 2026 Black Diamond Braids. All rights reserved.</p>
             <div className="flex gap-8">
               <button
@@ -2535,6 +2572,7 @@ export default function App() {
             >
               <button 
                 onClick={() => setIsAuthModalOpen(false)}
+                aria-label="Close login"
                 className="absolute top-6 right-6 p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white z-10 hover:rotate-90 hover:scale-110 active:scale-90"
               >
                 <X size={20} />
@@ -2545,7 +2583,7 @@ export default function App() {
                   <User size={32} className="text-[#ff0090]" />
                 </div>
                 <h3 className="text-2xl font-serif font-medium mb-2">Welcome Back</h3>
-                <p className="text-white/40 text-sm">Log in to manage your appointments</p>
+                <p className="text-white/60 text-sm">Log in to manage your appointments</p>
               </div>
 
               <div className="space-y-6">
@@ -2562,7 +2600,7 @@ export default function App() {
                     <div className="w-full border-t border-white/5"></div>
                   </div>
                   <div className="relative flex justify-center text-xs uppercase tracking-widest">
-                    <span className="bg-[#151515] px-4 text-white/20">or magic link</span>
+                    <span className="bg-[#151515] px-4 text-white/60">or magic link</span>
                   </div>
                 </div>
 
@@ -2572,6 +2610,7 @@ export default function App() {
                     <input 
                       type="email" 
                       required
+                      aria-label="Email address"
                       value={authEmail}
                       onChange={(e) => setAuthEmail(e.target.value)}
                       placeholder="Enter your email"
@@ -2636,7 +2675,7 @@ export default function App() {
                   </div>
                   <div>
                     <h3 className="text-xl font-bold text-white">{user?.name || user?.email}</h3>
-                    <p className="text-xs text-white/40">Manage your appointments</p>
+                    <p className="text-xs text-white/60">Manage your appointments</p>
                     {user?.isAdmin && (
                       <button 
                         onClick={() => {
@@ -2661,6 +2700,7 @@ export default function App() {
                   </button>
                   <button 
                     onClick={() => setIsDashboardOpen(false)}
+                    aria-label="Close my appointments"
                     className="p-2 hover:bg-white/10 rounded-full transition-all duration-300 text-white hover:rotate-90 hover:scale-110 active:scale-90"
                   >
                     <X size={20} />
@@ -2689,7 +2729,7 @@ export default function App() {
                           <div>
                             <h5 className="font-bold text-white text-lg">{booking.service_name}</h5>
                             <div className="flex flex-wrap gap-4 mt-1">
-                              <span className="flex items-center gap-1.5 text-xs text-white/40">
+                              <span className="flex items-center gap-1.5 text-xs text-white/60">
                                 <Calendar size={12} />
                                 {new Date(booking.booking_date).toLocaleString('en-US', { 
                                   month: 'short', 
@@ -2699,7 +2739,7 @@ export default function App() {
                                   timeZone: SALON_TIMEZONE,
                                 })}
                               </span>
-                              <span className="flex items-center gap-1.5 text-xs text-white/40">
+                              <span className="flex items-center gap-1.5 text-xs text-white/60">
                                 <Clock size={12} />
                                 {/* FIXED: human-readable duration in user dashboard */}
                                 {(() => {
@@ -2747,7 +2787,7 @@ export default function App() {
                     <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-6">
                       <Calendar size={32} className="text-white/20" />
                     </div>
-                    <p className="text-white/40 font-medium">No upcoming appointments</p>
+                    <p className="text-white/60 font-medium">No upcoming appointments</p>
                     <button 
                       onClick={() => {
                         setIsDashboardOpen(false);
@@ -2763,7 +2803,7 @@ export default function App() {
                 {bookingHistory.length > 0 && (
                   <div className="mt-10">
                     <h4 className="text-lg font-bold mb-6 flex items-center gap-2">
-                      <Clock size={20} className="text-white/40" />
+                      <Clock size={20} className="text-white/60" />
                       Past & Closed Appointments
                     </h4>
                     <div className="grid gap-4">
@@ -2780,7 +2820,7 @@ export default function App() {
                             <div>
                               <h5 className="font-bold text-white text-lg">{booking.service_name}</h5>
                               <div className="flex flex-wrap gap-4 mt-1">
-                                <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                <span className="flex items-center gap-1.5 text-xs text-white/60">
                                   <Calendar size={12} />
                                   {new Date(booking.booking_date).toLocaleString('en-US', {
                                     month: 'short',
@@ -2791,7 +2831,7 @@ export default function App() {
                                     timeZone: SALON_TIMEZONE,
                                   })}
                                 </span>
-                                <span className="flex items-center gap-1.5 text-xs text-white/40">
+                                <span className="flex items-center gap-1.5 text-xs text-white/60">
                                   <Clock size={12} />
                                   {(() => {
                                     const h = Math.floor(booking.duration / 60);
@@ -2861,6 +2901,7 @@ export default function App() {
                 </div>
                 <button
                   onClick={() => setIsPrivacyModalOpen(false)}
+                  aria-label="Close privacy policy"
                   className="p-2 hover:bg-white/10 rounded-full transition-all text-white hover:rotate-90 hover:scale-110 active:scale-90"
                 >
                   <X size={20} />
@@ -2900,7 +2941,7 @@ export default function App() {
                   <h4 className="text-white font-bold mb-2">Contact</h4>
                   <p>For privacy questions, call or text us at <strong className="text-white">(555) 010-0000</strong> or visit our studio at 123 Example St, Marietta, GA 30067.</p>
                 </div>
-                <p className="text-white/30 text-xs">Last updated: March 2026</p>
+                <p className="text-white/60 text-xs">Last updated: March 2026</p>
               </div>
             </motion.div>
           </div>
@@ -2972,7 +3013,7 @@ export default function App() {
                     <div className="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-3">
                       <div>
                         <div className="flex items-center justify-between">
-                          <p className="text-xs font-bold uppercase tracking-widest text-white/40">Reschedule Appointment</p>
+                          <p className="text-xs font-bold uppercase tracking-widest text-white/60">Reschedule Appointment</p>
                           {(manageBooking.reschedule_count || 0) > 0 && (
                             <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
                               Rescheduled (1 of 1 used)
