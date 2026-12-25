@@ -396,6 +396,22 @@ export function getBookingStartTimes(
   return starts;
 }
 
+export type BusySlot = { booking_date: string; duration: number | string };
+
+export function isStartTimeTaken(
+  startsAt: number,
+  durationMinutes: number,
+  bufferMinutes: number,
+  busySlots: BusySlot[],
+): boolean {
+  const endsAt = startsAt + (durationMinutes + bufferMinutes) * 60_000;
+  return busySlots.some((slot) => {
+    const busyFrom = new Date(slot.booking_date).getTime();
+    const busyUntil = busyFrom + (Number(slot.duration) + bufferMinutes) * 60_000;
+    return startsAt < busyUntil && endsAt > busyFrom;
+  });
+}
+
 export function normalizeBusinessHours(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
