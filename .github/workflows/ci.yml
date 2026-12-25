@@ -1,0 +1,51 @@
+name: CI
+
+# Pull requests from forks have no push event here, so they run on pull_request.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Booking hours are studio time, so the tests run in the studio's time zone.
+  TZ: America/New_York
+
+# Ubuntu 24.04 is the newest version this Playwright release can install a browser on.
+jobs:
+  checks:
+    name: Type check, unit tests, build
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npm run lint
+      - name: Unit tests
+        run: npx tsx --test tests/bookingRules.test.ts
+      - name: Build
+        run: npm run build
+
+  browser-tests:
+    name: Browser tests (booking, admin, security)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests
+        run: npm run test:e2e

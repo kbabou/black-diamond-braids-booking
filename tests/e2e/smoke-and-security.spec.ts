@@ -38,3 +38,12 @@ test('admin access is blocked for unauthenticated and non-admin users', async ({
   });
   expect(customerStatus).toBe(403);
 });
+
+test('repeated booking requests from one visitor are limited', async ({ request }) => {
+  const statuses: number[] = [];
+  for (let i = 0; i < 11; i += 1) {
+    statuses.push((await request.post('/api/create-checkout-session', { data: {} })).status());
+  }
+  expect(statuses.slice(0, 10)).not.toContain(429);
+  expect(statuses[10]).toBe(429);
+});
