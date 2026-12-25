@@ -37,3 +37,6 @@ npm-debug.log*
 
 # TypeScript cache
 *.tsbuildinfo
+
+# Keep the example env file
+!.env.example

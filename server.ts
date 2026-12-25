@@ -967,7 +967,7 @@ async function sendEmail({ to, subject, html }: { to: string; subject: string; h
 // CHANGED: Support comma-separated list of admin emails (e.g. "email1@x.com,email2@x.com")
 // Set env var ADMIN_EMAILS (plural) for multiple admins, or ADMIN_EMAIL for one.
 const ADMIN_EMAILS: string[] = (
-  process.env.ADMIN_EMAILS || process.env.ADMIN_EMAIL || "owner@example.com"
+  process.env.ADMIN_EMAILS || process.env.ADMIN_EMAIL || ""
 )
   .split(',')
   .map(e => e.trim().toLowerCase())

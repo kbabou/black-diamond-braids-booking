@@ -1,20 +1,33 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Black Diamond Braids & Weaves: booking site
 
-# Run and deploy your AI Studio app
+A full-stack booking site I built for a home-based hair braiding studio in the Atlanta area. Clients pick a style, length and hair color, see live availability, pay a deposit and get confirmation emails. The owner runs everything from an admin panel.
 
-This contains everything you need to run your app locally.
+The live site runs at blackdiamondbraids.com. The commit history is the original one from the private repo. Only contact details, the address and account emails were replaced with placeholders, and keys were never committed.
 
-View your app in AI Studio: https://ai.studio/apps/b26ffdef-dc13-41e4-8181-3cfc8fce04ee
+## Features
 
-## Run Locally
+- Booking flow with style, length and braiding-hair color options, buffer times and per-booking time extensions
+- Live availability and slot blocking, with real-time updates over Socket.io
+- Stripe deposits (fees included) and webhook-confirmed bookings
+- Google Sign-In accounts plus guest booking, with rescheduling and cancellation rules
+- Admin panel for bookings, services, prices, calendar blocks and studio policies
+- Transactional emails (confirmations, cancellations, review requests) through Resend or Gmail
+- AI style advice through Google Gemini, called from the server so the key never reaches the browser
+- Security hardening: Helmet, JWT auth in http-only cookies, server-side booking rules
 
-**Prerequisites:**  Node.js
+## Stack
 
+React 19, TypeScript, Vite, Tailwind CSS 4, Motion · Node, Express, SQLite (better-sqlite3), Socket.io · Stripe, Resend, Google Auth, Gemini · Playwright end-to-end tests · Docker on Fly.io
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Run locally
+
+Prerequisites: Node.js 20+
+
+1. `npm install`
+2. Copy `.env.example` to `.env` and fill in your own keys
+3. `npm run dev`, then open http://localhost:3000
+
+## Tests
+
+- `npm run lint` type-checks the project
+- `npm run test:e2e` runs the Playwright booking, admin and security suites
