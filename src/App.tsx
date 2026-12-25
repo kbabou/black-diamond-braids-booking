@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
-import { format } from 'date-fns';
+import { addDays, format } from 'date-fns';
 import { getStyleAdvice } from './services/geminiService';
 import Markdown from 'react-markdown';
 import { io } from 'socket.io-client';
@@ -45,6 +45,7 @@ import {
   calculateBalanceDueCents,
   formatCurrencyCents,
   getBookingStartTimes,
+  isStartTimeTaken,
   getBohoExtraPriceCents,
   getEffectivePriceCents,
   getEffectiveDurationMinutes,
@@ -58,7 +59,7 @@ import {
   sortServicesForSalonMenu,
   getCleanServiceDescription,
 } from './shared/bookingRules';
-import type { HairLengthOption } from './shared/bookingRules';
+import type { BusySlot, HairLengthOption } from './shared/bookingRules';
 
 const bookingTimeLabel = new Intl.DateTimeFormat('en-US', {
   timeZone: SALON_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: true,
@@ -878,12 +879,44 @@ export default function App() {
 
   const businessHours = settings.business_hours;
   const studioToday = new Date(`${getSalonDateKey(new Date())}T00:00:00`);
+  // The server refuses bookings inside the minimum notice, so they are never offered here.
+  const minimumNoticeMs = Number(settings.min_lead_time_hours ?? 12) * 60 * 60 * 1000;
   const timeSlots = useMemo(() => {
     if (!bookingDate) return [];
     return getBookingStartTimes(
       format(bookingDate, 'yyyy-MM-dd'), businessHours?.[bookingDate.getDay()], effectiveDuration, bufferMinutes,
+      Date.now() + minimumNoticeMs,
     );
-  }, [bookingDate, businessHours, effectiveDuration, bufferMinutes]);
+  }, [bookingDate, businessHours, effectiveDuration, bufferMinutes, minimumNoticeMs]);
+
+  // The calendar asks about every visible day several times per render, so answers are kept per day.
+  const makeDayCheck = (durationMinutes: number, busySlots: BusySlot[], noticeMs: number) => {
+    const answers = new Map<string, boolean>();
+    return (date: Date) => {
+      const key = format(date, 'yyyy-MM-dd');
+      if (!answers.has(key)) {
+        answers.set(key, getBookingStartTimes(
+          key, businessHours?.[date.getDay()], durationMinutes, bufferMinutes, Date.now() + noticeMs,
+        ).some((start) => !isStartTimeTaken(start, durationMinutes, bufferMinutes, busySlots)));
+      }
+      return answers.get(key)!;
+    };
+  };
+  const hasOpenTime = useMemo(
+    () => makeDayCheck(effectiveDuration, bookedSlots, minimumNoticeMs),
+    [businessHours, effectiveDuration, bufferMinutes, bookedSlots, minimumNoticeMs],
+  );
+  const firstOpenDay = useMemo(() => {
+    if (bookingStep !== 2) return null;
+    for (let offset = 0; offset < 180; offset += 1) {
+      const date = addDays(studioToday, offset);
+      if (hasOpenTime(date)) return date;
+    }
+    return null;
+  }, [bookingStep, hasOpenTime]);
+  const bookingDayIsFull = Boolean(bookingDate && !hasOpenTime(bookingDate));
+  const selectedTimeIsOpen = selectedTime !== null
+    && !isStartTimeTaken(selectedTime, effectiveDuration, bufferMinutes, bookedSlots);
 
   const manageDuration = Number(manageBooking?.duration || 0);
   const manageTimeSlots = useMemo(() => {
@@ -892,6 +925,10 @@ export default function App() {
       format(manageRescheduleDate, 'yyyy-MM-dd'), businessHours?.[manageRescheduleDate.getDay()], manageDuration, bufferMinutes,
     );
   }, [manageRescheduleDate, businessHours, manageDuration, bufferMinutes]);
+  const hasOpenRescheduleTime = useMemo(
+    () => makeDayCheck(manageDuration, bookedSlots, 0),
+    [businessHours, manageDuration, bufferMinutes, bookedSlots],
+  );
 
   // ADDED: Show loading spinner while initial data loads
   if (isInitialLoading) {
@@ -1733,18 +1770,20 @@ export default function App() {
                               <span data-testid={date ? `booking-day-${format(date, 'yyyy-MM-dd')}` : undefined}>{day}</span>
                             )}
                             minDate={studioToday}
+                            openToDate={bookingDate || firstOpenDay || undefined}
                             dateFormat="MMMM d, yyyy"
                             showMonthDropdown={false}
                             showYearDropdown={false}
                             dropdownMode="select"
-                            filterDate={(date) => {
-                              const day = date.getDay();
-                              const dayConfig = settings?.business_hours?.[day];
-                              return dayConfig ? dayConfig.active : true;
-                            }}
+                            filterDate={hasOpenTime}
                             calendarClassName="w-full"
                           />
                         </div>
+                        <p className="text-xs text-white/60">
+                          {firstOpenDay
+                            ? 'Greyed-out days are full or closed for this style.'
+                            : 'There are no online openings for this style right now. Please call or text the studio.'}
+                        </p>
                         
                         {bookingDate && (
                           <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
@@ -1753,17 +1792,14 @@ export default function App() {
                               Times must fit the full <span className="font-semibold text-white">~{formatDuration(effectiveDuration)}</span> appointment plus studio buffer.
                               If a later booking or blocked slot starts before that window ends, that earlier start time will also be unavailable.
                             </div>
+                            {bookingDayIsFull && (
+                              <p role="status" className="rounded-2xl bg-white/5 px-4 py-3 text-sm text-white/80">
+                                This day is now full. Please pick another day.
+                              </p>
+                            )}
                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                               {timeSlots.map(slotStart => {
-                                const slotEnd = slotStart + (effectiveDuration + bufferMinutes) * 60 * 1000;
-
-                                const isBooked = bookedSlots.some(bs => {
-                                  const bsStart = new Date(bs.booking_date).getTime();
-                                  const bsEnd = bsStart + (Number(bs.duration) + bufferMinutes) * 60 * 1000;
-                                  return (
-                                    (slotStart < bsEnd && slotEnd > bsStart)
-                                  );
-                                });
+                                const isBooked = isStartTimeTaken(slotStart, effectiveDuration, bufferMinutes, bookedSlots);
 
                                 return (
                                   <button
@@ -1789,7 +1825,7 @@ export default function App() {
                         )}
                       </div>
                       <button 
-                        disabled={!bookingDate || !selectedTime}
+                        disabled={!bookingDate || !selectedTimeIsOpen}
                         onClick={() => setBookingStep(3)}
                         data-testid="booking-continue-date"
                         className="w-full py-4 rounded-2xl bg-[#ff0090] text-white font-bold hover:bg-[#ff1a9b] hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 disabled:opacity-50 mt-4 shadow-lg shadow-[#ff0090]/20 hover:shadow-[#ff0090]/40"
@@ -2977,10 +3013,7 @@ export default function App() {
                             minDate={studioToday}
                             dateFormat="MMMM d, yyyy"
                             placeholderText="Choose a new date"
-                            filterDate={(date) => {
-                              const dayConfig = settings?.business_hours?.[date.getDay()];
-                              return dayConfig ? dayConfig.active : true;
-                            }}
+                            filterDate={hasOpenRescheduleTime}
                             className="w-full rounded-xl bg-black border border-white/10 px-4 py-3 text-sm text-white outline-none focus:border-[#ff0090]"
                           />
                           {manageRescheduleDate && (

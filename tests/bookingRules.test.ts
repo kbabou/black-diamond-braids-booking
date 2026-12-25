@@ -8,6 +8,7 @@ import {
   fitsBookingHours,
   getBookingDayHours,
   getBookingStartTimes,
+  isStartTimeTaken,
   getEffectiveDurationMinutes,
   getEffectivePriceCents,
   getSalonDateKey,
@@ -418,3 +419,16 @@ test('getCleanServiceDescription removes redundant length and duration suffixes 
   );
 });
 
+
+test('a start time is taken only when the appointment and buffer overlap a busy slot', () => {
+  const at = (time: string) => Date.parse(`2027-01-28T${time}:00-05:00`);
+  const busy = [{ booking_date: new Date(at('12:00')).toISOString(), duration: 60 }];
+
+  assert.equal(isStartTimeTaken(at('11:00'), 60, 0, busy), false);
+  assert.equal(isStartTimeTaken(at('13:00'), 60, 0, busy), false);
+  assert.equal(isStartTimeTaken(at('12:00'), 60, 0, busy), true);
+  assert.equal(isStartTimeTaken(at('10:00'), 180, 0, busy), true);
+  assert.equal(isStartTimeTaken(at('11:00'), 60, 15, busy), true);
+  assert.equal(isStartTimeTaken(at('13:00'), 60, 15, busy), true);
+  assert.equal(isStartTimeTaken(at('11:00'), 60, 0, []), false);
+});
