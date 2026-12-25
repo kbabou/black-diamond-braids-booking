@@ -1,5 +1,7 @@
 # Black Diamond Braids & Weaves: booking site
 
+[![CI](https://github.com/kbabou/black-diamond-braids-booking/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kbabou/black-diamond-braids-booking/actions/workflows/ci.yml)
+
 A full-stack booking site I built for a home-based hair braiding studio in the Atlanta area. Clients pick a style, length and hair color, see live availability, pay a deposit and get confirmation emails. The owner runs everything from an admin panel.
 
 The live site runs at blackdiamondbraids.com. The commit history is the original one from the private repo. Only contact details, the address and account emails were replaced with placeholders, and keys were never committed.
@@ -31,3 +33,6 @@ Prerequisites: Node.js 20+
 
 - `npm run lint` type-checks the project
 - `npm run test:e2e` runs the Playwright booking, admin and security suites
+- `npx tsx --test tests/bookingRules.test.ts` runs the booking rule unit tests
+
+GitHub Actions runs all of these on every push.
