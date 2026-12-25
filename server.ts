@@ -2110,6 +2110,8 @@ app.post("/api/auth/logout", (req, res) => {
 if (E2E_TEST_MODE) {
   app.post("/api/test/reset", (_req, res) => {
     resetE2ETestData();
+    // Tests share one address, so on a fast machine they would use up each other's request limits.
+    rateLimitMap.clear();
     res.json({ success: true });
   });
 
